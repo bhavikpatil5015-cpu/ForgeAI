@@ -2,6 +2,8 @@ package com.forge.ai.ui.screens
 
 import android.app.Activity
 import android.net.Uri
+import android.os.Handler
+import android.os.Looper
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import android.view.ViewGroup
@@ -69,6 +71,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Key
 import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.Language
+import androidx.compose.material.icons.filled.Mic
 import androidx.compose.material.icons.filled.Sell
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
@@ -94,6 +97,7 @@ import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -163,7 +167,8 @@ fun ChatScreen(
     onConfigureApiKey: () -> Unit,
     onNewChat: () -> Unit,
     onAttachFile: (filename: String, content: String) -> Unit,
-    onSendMessage: (String) -> Unit,
+    onSendMessage: (String, List<String>) -> Unit,
+    onToggleLiveVoiceMode: (Boolean) -> Unit = {},
     onRegenerate: () -> Unit,
     onStopGeneration: () -> Unit
 ) {
@@ -175,9 +180,11 @@ fun ChatScreen(
     var isListeningVoice by remember { mutableStateOf(false) }
     var voiceError by remember { mutableStateOf<String?>(null) }
     var speakingMessageId by remember { mutableStateOf<String?>(null) }
+    var lastAutoSpokenId by remember { mutableStateOf<String?>(null) }
     var rationaleState by remember { mutableStateOf<PermissionRationaleState?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
     var pendingLocationPrompt by remember { mutableStateOf<String?>(null) }
+    var pendingLocationImages by remember { mutableStateOf<List<String>>(emptyList()) }
 
     val listState = rememberLazyListState()
     val snackbarHostState = remember { SnackbarHostState() }
@@ -189,8 +196,11 @@ fun ChatScreen(
     val messages = uiState.currentSession.messages
     val mode = uiState.currentSession.mode
     val isHome = messages.isEmpty()
+    val liveVoiceActive by rememberUpdatedState(settings.liveVoiceMode)
+    val isGeneratingLatest by rememberUpdatedState(uiState.isGenerating)
+    var autoResumeListenTrigger by remember { mutableStateOf(0) }
 
-    // TextToSpeech with live play/stop tracking
+    // TextToSpeech with live play/stop tracking + Live Voice auto-resume
     var ttsReady by remember { mutableStateOf(false) }
     val tts = remember {
         var instance: TextToSpeech? = null
@@ -203,6 +213,11 @@ fun ChatScreen(
                     }
                     override fun onDone(utteranceId: String?) {
                         if (speakingMessageId == utteranceId) speakingMessageId = null
+                        if (liveVoiceActive && !isGeneratingLatest) {
+                            Handler(Looper.getMainLooper()).post {
+                                autoResumeListenTrigger++
+                            }
+                        }
                     }
                     @Deprecated("Deprecated in Java")
                     override fun onError(utteranceId: String?) {
@@ -221,17 +236,25 @@ fun ChatScreen(
         }
     }
 
-    // Live SpeechRecognizer
+    val dispatchPromptRef = remember { mutableStateOf<(String) -> Unit>({}) }
     val speechRecognizer = remember {
         ForgeSpeechRecognizer(
             context = context,
             onPartialResult = { partial ->
+                if (speakingMessageId != null) {
+                    tts.stop()
+                    speakingMessageId = null
+                }
                 inputText = partial
                 voiceError = null
             },
             onFinalResult = { finalTxt ->
-                inputText = finalTxt
                 voiceError = null
+                if (liveVoiceActive && finalTxt.isNotBlank() && !isGeneratingLatest) {
+                    dispatchPromptRef.value(finalTxt)
+                } else {
+                    inputText = finalTxt
+                }
             },
             onError = { err -> voiceError = err },
             onListeningChanged = { listening -> isListeningVoice = listening }
@@ -239,6 +262,29 @@ fun ChatScreen(
     }
     DisposableEffect(Unit) {
         onDispose { speechRecognizer.stopListening() }
+    }
+
+    LaunchedEffect(autoResumeListenTrigger) {
+        if (autoResumeListenTrigger > 0 && settings.liveVoiceMode && !uiState.isGenerating &&
+            PermissionHelper.isGranted(context, ForgePermissionType.MICROPHONE)
+        ) {
+            speechRecognizer.startListening()
+        }
+    }
+
+    val lastMsg = messages.lastOrNull()
+    LaunchedEffect(lastMsg?.id, lastMsg?.isStreaming, settings.liveVoiceMode, ttsReady) {
+        if (settings.liveVoiceMode && ttsReady && lastMsg != null &&
+            lastMsg.role == MessageRole.ASSISTANT && !lastMsg.isStreaming &&
+            !lastMsg.isError && lastMsg.content.isNotBlank() && lastMsg.id != lastAutoSpokenId
+        ) {
+            lastAutoSpokenId = lastMsg.id
+            val cleanSpeech = cleanTextForSpeech(lastMsg.content)
+            if (cleanSpeech.isNotBlank()) {
+                speakingMessageId = lastMsg.id
+                tts.speak(cleanSpeech, TextToSpeech.QUEUE_FLUSH, null, lastMsg.id)
+            }
+        }
     }
 
     // Real file / camera / media launchers
@@ -311,13 +357,19 @@ fun ChatScreen(
         contract = ActivityResultContracts.RequestMultiplePermissions()
     ) { results ->
         val pending = pendingLocationPrompt
+        val pendingImgs = pendingLocationImages
         pendingLocationPrompt = null
+        pendingLocationImages = emptyList()
         if (results.values.any { it }) {
-            if (!pending.isNullOrBlank()) onSendMessage(pending)
+            if (!pending.isNullOrBlank() || pendingImgs.isNotEmpty()) {
+                onSendMessage(pending.orEmpty(), pendingImgs)
+            }
         } else {
             val permanent = !PermissionHelper.shouldShowRationale(activity, ForgePermissionType.LOCATION)
             rationaleState = PermissionRationaleState(ForgePermissionType.LOCATION, permanent)
-            if (!pending.isNullOrBlank()) onSendMessage(pending)
+            if (!pending.isNullOrBlank() || pendingImgs.isNotEmpty()) {
+                onSendMessage(pending.orEmpty(), pendingImgs)
+            }
         }
     }
 
@@ -325,8 +377,15 @@ fun ChatScreen(
         val trimmed = raw.trim()
         if (trimmed.isEmpty() && attachments.isEmpty()) return
 
+        if (speakingMessageId != null) {
+            tts.stop()
+            speakingMessageId = null
+        }
+
+        val imageUris = attachments.mapNotNull { it.imageDataUri }
+        val nonImageAttachments = attachments.filter { it.imageDataUri == null }
         val payload = buildString {
-            attachments.forEach { item ->
+            nonImageAttachments.forEach { item ->
                 val displayPath = item.workspaceRelPath ?: item.name
                 appendLine("[Attached: $displayPath (${item.formattedSize})]")
                 if (!item.textSnippet.isNullOrBlank()) {
@@ -344,11 +403,13 @@ fun ChatScreen(
             .any { trimmed.lowercase().contains(it) }
         if (needsLocation && !PermissionHelper.isGranted(context, ForgePermissionType.LOCATION)) {
             pendingLocationPrompt = payload
+            pendingLocationImages = imageUris
             locationPermLauncher.launch(ForgePermissionType.LOCATION.permissions)
             return
         }
-        onSendMessage(payload)
+        onSendMessage(payload, imageUris)
     }
+    dispatchPromptRef.value = ::dispatchPrompt
 
     val isNearBottom by remember {
         derivedStateOf {
@@ -829,6 +890,47 @@ fun ChatScreen(
                         )
                     }
                 }
+                if (settings.liveVoiceMode) {
+                    val voiceStatusLabel = when {
+                        isListeningVoice -> "Live Voice · Listening"
+                        speakingMessageId != null -> "Live Voice · Speaking"
+                        else -> "Live Voice · On"
+                    }
+                    Surface(
+                        shape = RoundedCornerShape(18.dp),
+                        color = ElectricAmber.copy(alpha = 0.14f),
+                        border = BorderStroke(0.5.dp, ElectricAmber.copy(alpha = 0.55f)),
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(18.dp))
+                            .clickable {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                tts.stop()
+                                speakingMessageId = null
+                                speechRecognizer.stopListening()
+                                onToggleLiveVoiceMode(false)
+                            }
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(5.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Mic,
+                                contentDescription = "Turn off Live Voice",
+                                tint = ElectricAmber,
+                                modifier = Modifier.size(14.dp)
+                            )
+                            Text(
+                                text = voiceStatusLabel,
+                                style = MaterialTheme.typography.labelMedium,
+                                color = ElectricAmber,
+                                maxLines = 1,
+                                softWrap = false
+                            )
+                        }
+                    }
+                }
                 if (uiState.webSources.isNotEmpty()) {
                     uiState.webSources.forEach { src ->
                         Surface(
@@ -978,6 +1080,10 @@ fun ChatScreen(
                                 else -> FilledIconButton(
                                     onClick = {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (speakingMessageId != null) {
+                                            tts.stop()
+                                            speakingMessageId = null
+                                        }
                                         if (PermissionHelper.isGranted(context, ForgePermissionType.MICROPHONE)) {
                                             speechRecognizer.startListening()
                                         } else {
@@ -1275,3 +1381,11 @@ private fun PromptChip(
         }
     }
 }
+
+internal fun cleanTextForSpeech(raw: String): String = raw
+    .replace(Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE), " ")
+    .replace(Regex("```[\\s\\S]*?```"), " code block ")
+    .replace(Regex("\\[([^\\]]+)]\\([^)]+\\)"), "$1")
+    .replace(Regex("[`*_>#~]"), " ")
+    .replace(Regex("\\s+"), " ")
+    .trim()

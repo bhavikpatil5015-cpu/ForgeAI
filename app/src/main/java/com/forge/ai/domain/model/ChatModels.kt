@@ -51,6 +51,7 @@ data class ChatMessage(
     val modelId: String = "",
     val citations: List<ChatCitationSource> = emptyList(),
     val toolLogs: List<ToolExecutionLog> = emptyList(),
+    val imageDataUris: List<String> = emptyList(),
     val isStreaming: Boolean = false,
     val isError: Boolean = false,
     val timestampMs: Long = System.currentTimeMillis()

@@ -2,6 +2,7 @@ package com.forge.ai.domain.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.Transient
 import kotlinx.serialization.json.JsonObject
 
 data class AiProviderPreset(
@@ -141,7 +142,8 @@ data class NimMessage(
     val content: String? = null,
     @SerialName("tool_calls") val toolCalls: List<NimToolCall>? = null,
     @SerialName("tool_call_id") val toolCallId: String? = null,
-    val name: String? = null
+    val name: String? = null,
+    @Transient val imageDataUris: List<String> = emptyList()
 )
 
 @Serializable

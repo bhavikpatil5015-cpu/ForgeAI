@@ -397,7 +397,13 @@ class McpAgentLoop(
         val list = mutableListOf(NimMessage(role = "system", content = systemPrompt))
         history.forEach { msg ->
             when (msg.role) {
-                MessageRole.USER -> list.add(NimMessage(role = "user", content = msg.content))
+                MessageRole.USER -> list.add(
+                    NimMessage(
+                        role = "user",
+                        content = msg.content,
+                        imageDataUris = msg.imageDataUris
+                    )
+                )
                 MessageRole.ASSISTANT -> if (msg.content.isNotBlank() && !msg.isError) {
                     list.add(NimMessage(role = "assistant", content = msg.content))
                 }

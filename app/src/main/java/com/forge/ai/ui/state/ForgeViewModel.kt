@@ -440,9 +440,11 @@ class ForgeViewModel(application: Application) : AndroidViewModel(application) {
         runGeneration(session.copy(messages = trimmedHistory), trimmedHistory)
     }
 
-    fun sendMessage(rawText: String) {
-        val text = rawText.trim()
-        if (text.isEmpty() || _uiState.value.isGenerating) return
+    fun sendMessage(rawText: String, imageDataUris: List<String> = emptyList()) {
+        val text = rawText.trim().ifEmpty {
+            if (imageDataUris.isNotEmpty()) "Analyze this image." else ""
+        }
+        if ((text.isEmpty() && imageDataUris.isEmpty()) || _uiState.value.isGenerating) return
 
         val session = _uiState.value.currentSession
         val autoMode = if (_uiState.value.isAgentMode) ForgeMode.AGENT else IntentRouter.classify(text)
@@ -450,7 +452,8 @@ class ForgeViewModel(application: Application) : AndroidViewModel(application) {
         val userMsg = ChatMessage(
             role = MessageRole.USER,
             content = text,
-            mode = autoMode
+            mode = autoMode,
+            imageDataUris = imageDataUris
         )
 
         val newTitle = if (session.messages.isEmpty()) ChatHistoryHelper.generateShortTitle(text) else session.title

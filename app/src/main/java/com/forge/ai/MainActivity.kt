@@ -362,7 +362,8 @@ fun ForgeRootApp(vm: ForgeViewModel = viewModel()) {
                     onConfigureApiKey = { navController.navigate("advanced_settings") },
                     onNewChat = { vm.startNewChat() },
                     onAttachFile = { name, content -> vm.attachFileToWorkspace(name, content) },
-                    onSendMessage = { vm.sendMessage(it) },
+                    onSendMessage = { text, images -> vm.sendMessage(text, images) },
+                    onToggleLiveVoiceMode = { vm.setLiveVoiceMode(it) },
                     onRegenerate = { vm.regenerateLastResponse() },
                     onStopGeneration = { vm.stopGeneration() }
                 )

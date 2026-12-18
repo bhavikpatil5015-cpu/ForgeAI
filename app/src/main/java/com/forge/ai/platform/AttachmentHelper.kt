@@ -1,11 +1,15 @@
 package com.forge.ai.platform
 
 import android.content.Context
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.net.Uri
 import android.provider.OpenableColumns
+import android.util.Base64
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.util.UUID
 
@@ -16,7 +20,8 @@ data class AttachmentItem(
     val sizeBytes: Long,
     val mimeType: String,
     val textSnippet: String? = null,
-    val workspaceRelPath: String? = null
+    val workspaceRelPath: String? = null,
+    val imageDataUri: String? = null
 ) {
     val formattedSize: String
         get() = when {
@@ -76,13 +81,63 @@ object AttachmentHelper {
             }.getOrNull()
         } else null
 
+        val imageDataUri = if (mime.startsWith("image/")) {
+            encodeImageToDataUri(context, uri)
+        } else null
+
         AttachmentItem(
             uri = uri,
             name = name,
             sizeBytes = size,
             mimeType = mime,
-            textSnippet = snippet
+            textSnippet = snippet,
+            imageDataUri = imageDataUri
         )
+    }
+
+    suspend fun encodeImageToDataUri(
+        context: Context,
+        uri: Uri,
+        maxDimPx: Int = 1280,
+        quality: Int = 82
+    ): String? = withContext(Dispatchers.IO) {
+        runCatching {
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, bounds)
+            }
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return@runCatching null
+
+            var sampleSize = 1
+            while (bounds.outWidth / sampleSize > maxDimPx * 2 ||
+                bounds.outHeight / sampleSize > maxDimPx * 2
+            ) {
+                sampleSize *= 2
+            }
+
+            val decodeOpts = BitmapFactory.Options().apply { inSampleSize = sampleSize }
+            val decoded = context.contentResolver.openInputStream(uri)?.use { stream ->
+                BitmapFactory.decodeStream(stream, null, decodeOpts)
+            } ?: return@runCatching null
+
+            val maxSide = maxOf(decoded.width, decoded.height)
+            val scaled = if (maxSide > maxDimPx) {
+                val scale = maxDimPx.toFloat() / maxSide.toFloat()
+                val w = (decoded.width * scale).toInt().coerceAtLeast(1)
+                val h = (decoded.height * scale).toInt().coerceAtLeast(1)
+                Bitmap.createScaledBitmap(decoded, w, h, true).also {
+                    if (it != decoded) decoded.recycle()
+                }
+            } else {
+                decoded
+            }
+
+            val baos = ByteArrayOutputStream()
+            scaled.compress(Bitmap.CompressFormat.JPEG, quality.coerceIn(40, 95), baos)
+            scaled.recycle()
+            val b64 = Base64.encodeToString(baos.toByteArray(), Base64.NO_WRAP)
+            "data:image/jpeg;base64,$b64"
+        }.getOrNull()
     }
 
     suspend fun copyToWorkspaceUploads(context: Context, uri: Uri, rawName: String): File? = withContext(Dispatchers.IO) {

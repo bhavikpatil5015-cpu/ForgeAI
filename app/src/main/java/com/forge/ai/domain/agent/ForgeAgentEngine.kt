@@ -276,7 +276,7 @@ class ForgeAgentEngine(
     ): List<NimMessage> {
         val list = mutableListOf(NimMessage(role = "system", content = systemPrompt))
         history
-            .filter { !it.isError && it.content.isNotBlank() }
+            .filter { !it.isError && (it.content.isNotBlank() || it.imageDataUris.isNotEmpty()) }
             .takeLast(18)
             .forEach { msg ->
                 val roleStr = when (msg.role) {
@@ -284,7 +284,13 @@ class ForgeAgentEngine(
                     MessageRole.ASSISTANT -> "assistant"
                     MessageRole.SYSTEM -> "system"
                 }
-                list.add(NimMessage(role = roleStr, content = msg.content))
+                list.add(
+                    NimMessage(
+                        role = roleStr,
+                        content = msg.content,
+                        imageDataUris = if (msg.role == MessageRole.USER) msg.imageDataUris else emptyList()
+                    )
+                )
             }
         return list
     }

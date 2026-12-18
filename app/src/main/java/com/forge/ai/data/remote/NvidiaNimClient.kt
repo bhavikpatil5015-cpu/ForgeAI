@@ -18,6 +18,16 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonArray
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.encodeToJsonElement
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.put
+import kotlinx.serialization.json.putJsonObject
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -44,6 +54,42 @@ class NvidiaNimClient(
 
     private val jsonMediaType = "application/json; charset=utf-8".toMediaType()
 
+    internal fun encodeChatRequestJson(payload: NimChatRequest): String {
+        if (payload.messages.none { it.imageDataUris.isNotEmpty() }) {
+            return json.encodeToString(payload)
+        }
+        val root = json.encodeToJsonElement(payload).jsonObject.toMutableMap()
+        val rawMessages = root["messages"]?.jsonArray ?: return json.encodeToString(payload)
+        val updatedMessages = buildJsonArray {
+            rawMessages.forEachIndexed { idx, el ->
+                val msg = payload.messages.getOrNull(idx)
+                if (msg == null || msg.imageDataUris.isEmpty()) {
+                    add(el)
+                } else {
+                    val obj = el.jsonObject.toMutableMap()
+                    val text = msg.content.orEmpty().ifBlank { "Describe or analyze this image." }
+                    obj["content"] = buildJsonArray {
+                        add(buildJsonObject {
+                            put("type", "text")
+                            put("text", text)
+                        })
+                        msg.imageDataUris.forEach { dataUri ->
+                            add(buildJsonObject {
+                                put("type", "image_url")
+                                putJsonObject("image_url") {
+                                    put("url", dataUri)
+                                }
+                            })
+                        }
+                    }
+                    add(JsonObject(obj))
+                }
+            }
+        }
+        root["messages"] = updatedMessages
+        return json.encodeToString(JsonObject(root))
+    }
+
     fun streamChat(
         apiKey: String,
         baseUrl: String,
@@ -68,7 +114,7 @@ class NvidiaNimClient(
             .url("${baseUrl.trimEnd('/')}/chat/completions")
             .header("Authorization", "Bearer $apiKey")
             .header("Accept", "text/event-stream")
-            .post(json.encodeToString(payload).toRequestBody(jsonMediaType))
+            .post(encodeChatRequestJson(payload).toRequestBody(jsonMediaType))
             .build()
 
         val call = httpClient.newCall(request)
@@ -150,7 +196,7 @@ class NvidiaNimClient(
             .url("${baseUrl.trimEnd('/')}/chat/completions")
             .header("Authorization", "Bearer $apiKey")
             .header("Accept", "application/json")
-            .post(json.encodeToString(payload).toRequestBody(jsonMediaType))
+            .post(encodeChatRequestJson(payload).toRequestBody(jsonMediaType))
             .build()
 
         httpClient.newCall(request).execute().use { response ->
@@ -256,7 +302,7 @@ class NvidiaNimClient(
             .url("$cleanUrl/chat/completions")
             .header("Authorization", "Bearer $cleanKey")
             .header("Accept", "application/json")
-            .post(json.encodeToString(payload).toRequestBody(jsonMediaType))
+            .post(encodeChatRequestJson(payload).toRequestBody(jsonMediaType))
             .build()
 
         val testClient = httpClient.newBuilder()
