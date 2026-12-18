@@ -1,0 +1,122 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ForgeIDE — Multi-Agent Control Plane</title>
+  <link rel="stylesheet" href="/styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Top Status Bar -->
+    <header class="topbar">
+      <div class="topbar-left">
+        <span class="brand-spark">✦</span>
+        <span class="brand-title">ForgeIDE</span>
+        <span id="ws-pill" class="pill pill-muted">
+          <span id="ws-dot" class="dot dot-warn"></span>
+          <span id="ws-label">Connecting...</span>
+        </span>
+      </div>
+      <div class="topbar-right">
+        <span id="phase-badge" class="pill pill-phase">IDLE</span>
+        <span id="provider-pill" class="pill pill-provider">Provider: —</span>
+      </div>
+    </header>
+
+    <!-- Mobile Responsive Panel Switcher -->
+    <nav class="mobile-tabs">
+      <button class="tab-btn active" data-panel="workspace">Files</button>
+      <button class="tab-btn" data-panel="dag">DAG & Diffs</button>
+      <button class="tab-btn" data-panel="agent">Agent</button>
+    </nav>
+
+    <!-- Main 3-Column IDE Grid -->
+    <main class="ide-grid">
+      <!-- Left Panel: Workspace File Tree + Read-Only Preview -->
+      <section id="panel-workspace" class="panel active-panel">
+        <div class="panel-header">
+          <span>WORKSPACE</span>
+          <button id="refresh-files-btn" class="ghost-btn">Re-index</button>
+        </div>
+        <div id="file-list" class="file-list"></div>
+        <div id="file-preview-wrap" class="file-preview-wrap hidden">
+          <div class="preview-bar">
+            <span id="preview-path" class="mono"></span>
+            <button id="close-preview-btn" class="ghost-btn">✕</button>
+          </div>
+          <pre id="file-preview-code" class="code-view"></pre>
+        </div>
+      </section>
+
+      <!-- Center Panel: Live Agent DAG + Speculative Diff Viewer -->
+      <section id="panel-dag" class="panel">
+        <div class="panel-header">
+          <span>TASK DAG & SPECULATIVE DIFFS</span>
+          <span id="context-meta" class="muted-meta"></span>
+        </div>
+        <div id="dag-container" class="scroll-body">
+          <div class="empty-hint">Submit a task to generate an Architect TaskDAG and speculative diffs.</div>
+        </div>
+        <div class="diff-section">
+          <div class="sub-header sub-header-row">
+            <span>SPECULATIVE DIFFS</span>
+            <button id="rollback-btn" class="ghost-btn" disabled>Rollback Last Change</button>
+          </div>
+          <div id="diff-container" class="scroll-body"></div>
+        </div>
+      </section>
+
+      <!-- Right Panel: Agent Chat, Clarifications & Verification -->
+      <section id="panel-agent" class="panel">
+        <div class="panel-header">
+          <span>AGENT CONSOLE</span>
+          <button id="cancel-run-btn" class="ghost-btn danger">Cancel</button>
+        </div>
+
+        <div id="event-stream" class="scroll-body"></div>
+
+        <div id="clarification-box" class="clarification-card hidden">
+          <div class="clarification-title">Clarification Required</div>
+          <div id="clarification-question" class="clarification-question"></div>
+          <div id="clarification-options" class="clarification-options"></div>
+          <div class="clarification-input-row">
+            <input id="clarification-input" type="text" placeholder="Or type custom answer..." />
+            <button id="clarification-send" class="amber-btn">Resume</button>
+          </div>
+        </div>
+
+        <div id="verify-drawer" class="verify-drawer">
+          <div class="verify-bar">
+            <div class="verify-bar-left">
+              <span class="sub-header-inline">VERIFICATION</span>
+              <span id="verify-status-badge" class="badge">idle</span>
+            </div>
+            <div class="verify-bar-actions">
+              <select id="verify-preset" class="verify-select">
+                <option value="auto">Auto</option>
+                <option value="pnpm_test">pnpm test</option>
+                <option value="npm_test">npm test</option>
+                <option value="tsc_check">tsc --noEmit</option>
+              </select>
+              <button id="run-verify-btn" class="ghost-btn">Run Verify</button>
+              <button id="cancel-verify-btn" class="ghost-btn danger" disabled>Cancel</button>
+            </div>
+          </div>
+          <pre id="verify-output" class="verify-terminal"></pre>
+        </div>
+
+        <form id="task-form" class="composer">
+          <textarea id="task-prompt" rows="2" placeholder="Describe a multi-file task for ForgeIDE..."></textarea>
+          <div class="composer-actions">
+            <span class="muted-meta">Token budget: 3000</span>
+            <button type="submit" class="amber-btn">Run Task</button>
+          </div>
+        </form>
+      </section>
+    </main>
+  </div>
+
+  <script type="module" src="/app.js"></script>
+</body>
+</html>
