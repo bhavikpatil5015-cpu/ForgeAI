@@ -50,7 +50,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import com.forge.ai.domain.model.MemoryItem
 import com.forge.ai.ui.components.ForgeCompactSwitch
-import com.forge.ai.ui.theme.ElectricAmber
+import com.forge.ai.ui.theme.ForgeBlue
 import com.forge.ai.ui.theme.ForgeBackground
 import com.forge.ai.ui.theme.ForgeError
 import com.forge.ai.ui.theme.ForgeHairline
@@ -159,7 +159,7 @@ fun MemoryScreen(
                             value = newMemoryText,
                             onValueChange = { newMemoryText = it },
                             textStyle = MaterialTheme.typography.bodyMedium.copy(color = ForgeTextPrimary),
-                            cursorBrush = SolidColor(ElectricAmber),
+                            cursorBrush = SolidColor(ForgeBlue),
                             singleLine = true,
                             modifier = Modifier.fillMaxWidth()
                         )
@@ -167,7 +167,7 @@ fun MemoryScreen(
                 }
                 Surface(
                     shape = RoundedCornerShape(12.dp),
-                    color = ElectricAmber,
+                    color = ForgeBlue,
                     modifier = Modifier
                         .clip(RoundedCornerShape(12.dp))
                         .clickable(enabled = newMemoryText.isNotBlank()) {
@@ -272,7 +272,7 @@ fun MemoryScreen(
                         value = editBuffer,
                         onValueChange = { editBuffer = it },
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = ForgeTextPrimary),
-                        cursorBrush = SolidColor(ElectricAmber),
+                        cursorBrush = SolidColor(ForgeBlue),
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(12.dp)
@@ -287,7 +287,7 @@ fun MemoryScreen(
                     }
                     editingItem = null
                 }) {
-                    Text("Save", color = ElectricAmber)
+                    Text("Save", color = ForgeBlue)
                 }
             },
             dismissButton = {

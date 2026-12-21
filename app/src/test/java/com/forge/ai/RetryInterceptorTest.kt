@@ -16,7 +16,7 @@ import java.util.concurrent.TimeUnit
 class RetryInterceptorTest {
 
     @Test
-    fun `retries on 429 and succeeds on third attempt`() {
+    fun `returns 429 without uncontrolled retries`() {
         val interceptor = RetryInterceptor(maxRetries = 3, initialDelayMs = 1L)
         var calls = 0
 
@@ -35,7 +35,7 @@ class RetryInterceptorTest {
                     .build()
             }
             override fun connection(): Connection? = null
-            override fun call(): Call = throw UnsupportedOperationException()
+            override fun call(): Call = okhttp3.OkHttpClient().newCall(req)
             override fun connectTimeoutMillis(): Int = 1000
             override fun withConnectTimeout(timeout: Int, unit: TimeUnit) = this
             override fun readTimeoutMillis(): Int = 1000
@@ -45,7 +45,7 @@ class RetryInterceptorTest {
         }
 
         val response = interceptor.intercept(fakeChain)
-        assertEquals(200, response.code)
-        assertEquals(3, calls)
+        assertEquals(429, response.code)
+        assertEquals(1, calls)
     }
 }

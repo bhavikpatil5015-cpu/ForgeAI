@@ -3,7 +3,8 @@ package com.forge.ai.browser
 import android.content.Context
 import android.webkit.WebView
 import kotlinx.coroutines.CompletableDeferred
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -15,10 +16,31 @@ data class BrowserConfirmationRequest(
 )
 
 class BrowserSupervisor(
-    context: Context,
+    private val context: Context,
+    private val helper:com.forge.ai.domain.tools.WebBrowserHelper,
     private val cdpClient: CdpBrowserClient = CdpBrowserClient()
 ) {
-    private val webViewEngine = WebViewBrowserEngine(context)
+    private val mutex=kotlinx.coroutines.sync.Mutex()
+    private val tabs=mutableMapOf<Int,WebViewBrowserEngine>()
+    private var active=1
+    private val webViewEngine get()=tabs.getOrPut(active) { WebViewBrowserEngine(context,helper) }
+    private val owner=MutableStateFlow("")
+    val session=owner.asStateFlow()
+
+    suspend fun <T> scoped(id:String, block:suspend ()->T):T = mutex.withLock {
+        if(owner.value!=id) {
+            destroyTabs()
+            owner.value=id
+        }
+        block()
+    }
+
+    suspend fun tab(number:Int):String {
+        require(number in 1..3)
+        active=number
+        _activeWebView.value=webViewEngine.getOrCreateWebView()
+        return "Selected tab $active. Open tabs: ${tabs.keys.sorted()}"
+    }
 
     private val _activeWebView = MutableStateFlow<WebView?>(null)
     val activeWebView: StateFlow<WebView?> = _activeWebView.asStateFlow()
@@ -26,84 +48,51 @@ class BrowserSupervisor(
     private val _pendingConfirmation = MutableStateFlow<BrowserConfirmationRequest?>(null)
     val pendingConfirmation: StateFlow<BrowserConfirmationRequest?> = _pendingConfirmation.asStateFlow()
 
-    private var confirmationDeferred: CompletableDeferred<Boolean>? = null
+    @Volatile private var confirmationDeferred: CompletableDeferred<Boolean>? = null
 
-    suspend fun navigate(
-        url: String,
-        waitForIdle: Boolean = true,
-        cdpEndpointUrl: String = ""
-    ): BrowserActionOutcome = withRetry {
-        if (cdpEndpointUrl.isNotBlank() && cdpClient.connectIfReachable(cdpEndpointUrl)) {
-            cdpClient.navigate(url)
-            val title = runCatching { cdpClient.evaluate("document.title || ''") }.getOrDefault("")
-            val finalUrl = runCatching { cdpClient.evaluate("window.location.href || '$url'") }.getOrDefault(url)
-            return@withRetry BrowserActionOutcome(finalUrl, title, "Loaded '$title' via CDP ($finalUrl)")
-        }
-        val wv = webViewEngine.getOrCreateWebView()
-        _activeWebView.value = wv
-        webViewEngine.navigate(url, waitForIdle)
+    suspend fun navigate(url:String,waitForIdle:Boolean=true):BrowserActionOutcome {
+        require(kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) { PublicUrlPolicy.validate(url) })
+        check(requestUserConfirmation("Open browser page","Tab $active · $url")) { "Navigation declined" }
+        _activeWebView.value=webViewEngine.getOrCreateWebView()
+        return webViewEngine.navigate(url,waitForIdle)
     }
 
-    suspend fun snapshot(includeScreenshot: Boolean = false, cdpEndpointUrl: String = ""): Pair<DomSnapshot, String?> =
-        withRetry {
-            if (cdpEndpointUrl.isNotBlank() && cdpClient.connectIfReachable(cdpEndpointUrl)) {
-                val raw = cdpClient.evaluate(DomBridgeScripts.SNAPSHOT_SCRIPT)
-                return@withRetry DomBridgeScripts.parseDomSnapshot(raw) to null
-            }
-            val wv = webViewEngine.getOrCreateWebView()
-            _activeWebView.value = wv
-            webViewEngine.snapshot(includeScreenshot)
-        }
-
-    suspend fun click(nodeId: Int): BrowserActionOutcome {
-        val label = runCatching { webViewEngine.inspectNodeLabel(nodeId) }.getOrDefault("")
-        if (DomBridgeScripts.isIrreversibleLabel(label)) {
-            val approved = requestUserConfirmation(
-                actionTitle = "Confirm browser action",
-                details = "Agent wants to click '$label' (node #$nodeId)."
-            )
-            if (!approved) {
-                return BrowserActionOutcome("", "", "Action cancelled by user.", errorCount = 1)
-            }
-        }
-        return withRetry { webViewEngine.click(nodeId) }
+    suspend fun snapshot(includeScreenshot:Boolean=false):Pair<DomSnapshot,String?> {
+        val result=webViewEngine.snapshot(includeScreenshot)
+        check(result.first.url.isNotBlank()) { "Navigate before inspecting this tab" }
+        return result
     }
 
-    suspend fun type(nodeId: Int, text: String, submit: Boolean): BrowserActionOutcome {
-        if (submit) {
-            val label = runCatching { webViewEngine.inspectNodeLabel(nodeId) }.getOrDefault("")
-            if (DomBridgeScripts.isIrreversibleLabel(label) || text.contains("@") && submit) {
-                val approved = requestUserConfirmation(
-                    actionTitle = "Confirm form submission",
-                    details = "Agent wants to submit text into '$label' (node #$nodeId)."
-                )
-                if (!approved) {
-                    return BrowserActionOutcome("", "", "Submission cancelled by user.", errorCount = 1)
-                }
-            }
+    suspend fun click(nodeId:Int):BrowserActionOutcome {
+        val node=webViewEngine.target(nodeId)
+        if(node.href.isNotBlank()) {
+            val base=webViewEngine.snapshot().first.url
+            return navigate(java.net.URI(base).resolve(node.href).toString())
         }
-        return withRetry { webViewEngine.type(nodeId, text, submit) }
+        check(requestUserConfirmation("Confirm browser click","Tab $active · ${node.role} · ${node.label}")) { "Click declined" }
+        val fresh=webViewEngine.target(nodeId)
+        check(node.copy(id=fresh.id,rect=fresh.rect)==fresh)
+        return webViewEngine.click(fresh.id)
     }
 
-    suspend fun scroll(direction: String, amount: Int): BrowserActionOutcome =
-        withRetry { webViewEngine.scroll(direction, amount) }
-
-    suspend fun extract(target: String, cdpEndpointUrl: String = ""): String = withRetry {
-        if (cdpEndpointUrl.isNotBlank() && cdpClient.connectIfReachable(cdpEndpointUrl)) {
-            return@withRetry cdpClient.evaluate(DomBridgeScripts.extractScript(target))
-        }
-        webViewEngine.extract(target)
+    suspend fun type(nodeId:Int,text:String,submit:Boolean):BrowserActionOutcome {
+        require(com.forge.ai.domain.model.MemoryPromptFormatter.safe(text)) { "Sensitive input is unsupported" }
+        require(!submit && text.length in 1..1500) { "Submissions are unavailable in isolated documents" }
+        val node=webViewEngine.target(nodeId)
+        check(requestUserConfirmation("Confirm field change","Tab $active · ${node.label} · $text")) { "Change declined" }
+        return webViewEngine.type(webViewEngine.target(nodeId).id,text,false)
     }
+    suspend fun scroll(direction:String,amount:Int)=webViewEngine.scroll(direction,amount)
+    suspend fun extract(target:String)=webViewEngine.extract(target)
 
     private suspend fun requestUserConfirmation(actionTitle: String, details: String): Boolean {
         val deferred = CompletableDeferred<Boolean>()
         confirmationDeferred = deferred
         _pendingConfirmation.value = BrowserConfirmationRequest(actionTitle, details)
-        return runCatching {
-            withTimeout(60_000L) { deferred.await() }
-        }.getOrDefault(false).also {
-            _pendingConfirmation.value = null
-            confirmationDeferred = null
+        return try { withTimeoutOrNull(60000) { deferred.await() } ?: false }
+        finally {
+            confirmationDeferred=null
+            _pendingConfirmation.value=null
         }
     }
 
@@ -112,30 +101,14 @@ class BrowserSupervisor(
         _pendingConfirmation.value = null
     }
 
-    suspend fun cleanup() {
-        cdpClient.close()
-        webViewEngine.clearIsolatedStateAndDestroy()
-        _activeWebView.value = null
-    }
+    suspend fun cleanup() = mutex.withLock { destroyTabs() }
 
-    private suspend fun <T> withRetry(
-        maxAttempts: Int = 2,
-        timeoutMs: Long = 15_000L,
-        block: suspend () -> T
-    ): T {
-        var lastErr: Throwable? = null
-        var delayMs = 400L
-        repeat(maxAttempts) { attempt ->
-            try {
-                return withTimeout(timeoutMs) { block() }
-            } catch (t: Throwable) {
-                lastErr = t
-                if (attempt < maxAttempts - 1) {
-                    delay(delayMs)
-                    delayMs *= 2
-                }
-            }
-        }
-        throw lastErr ?: IllegalStateException("Browser action failed")
+    private suspend fun destroyTabs() {
+        _activeWebView.value=null
+        owner.value=""
+        cdpClient.close()
+        tabs.values.forEach { it.clearIsolatedStateAndDestroy() }
+        tabs.clear()
+        active=1
     }
 }

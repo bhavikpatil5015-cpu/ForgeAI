@@ -13,10 +13,10 @@ class KeyEncryptionException(message: String, cause: Throwable? = null) :
     IllegalStateException(message, cause)
 
 class SecureKeyStore(
+    private val alias: String = "forge_ai_nvidia_key_aes",
     private val keyProvider: (() -> SecretKey)? = null
 ) {
 
-    private val alias = "forge_ai_nvidia_key_aes"
     private val transformation = "AES/GCM/NoPadding"
     private val prefix = "enc_v1:"
 
@@ -59,9 +59,10 @@ class SecureKeyStore(
 
     fun decrypt(stored: String): String {
         if (stored.isBlank()) return ""
-        if (!stored.startsWith(prefix)) return stored.trim()
+        if (!stored.startsWith(prefix)) return ""
         return runCatching {
             val raw = Base64.decode(stored.removePrefix(prefix), Base64.NO_WRAP)
+            require(raw.isNotEmpty())
             val ivSize = raw[0].toInt() and 0xFF
             val iv = raw.copyOfRange(1, 1 + ivSize)
             val ciphertext = raw.copyOfRange(1 + ivSize, raw.size)
@@ -70,4 +71,24 @@ class SecureKeyStore(
             String(cipher.doFinal(ciphertext), Charsets.UTF_8)
         }.getOrDefault("")
     }
+
+    fun encryptLegacyValue(stored: String): String {
+        if (stored.isBlank() || stored.startsWith(prefix)) return stored
+        return encrypt(stored)
+    }
+
+    fun redactSecrets(value: String): String = SECRET_PATTERN.replace(value, "[REDACTED_SECRET]")
+
+    companion object {
+        private val SECRET_PATTERN = Regex(
+            "(?i)(gsk_[A-Za-z0-9_-]{8,}|hf_[A-Za-z0-9_-]{8,}|nvapi-[A-Za-z0-9_-]{8,}|sk-or-v1-[A-Za-z0-9]{8,}|AIza[A-Za-z0-9_-]{10,}|Bearer\\s+[A-Za-z0-9._-]{8,})"
+        )
+    }
 }
+
+internal fun redactProviderError(raw: String): String = raw
+    .replace(Regex("(?i)(?:Bearer\\s+)?(?:kado_(?:eu|er|ac|live)_|gsk_)[A-Za-z0-9_-]+"), "[redacted]")
+    .replace(Regex("(?i)\\b[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}\\b"), "")
+    .replace(Regex("(?i)\\b(?:acct|account|org|user)[_-][A-Za-z0-9_-]{6,}\\b"), "")
+    .replace(Regex("\\s{2,}"), " ")
+    .trim(' ', '.', ':', ',', ';')

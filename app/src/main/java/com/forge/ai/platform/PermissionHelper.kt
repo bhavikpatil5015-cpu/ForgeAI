@@ -32,7 +32,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import androidx.core.app.ActivityCompat
 import androidx.core.content.ContextCompat
-import com.forge.ai.ui.theme.ElectricAmber
+import com.forge.ai.ui.theme.ForgeBlue
 import com.forge.ai.ui.theme.ForgeBackground
 import com.forge.ai.ui.theme.ForgeHairline
 import com.forge.ai.ui.theme.ForgeSurface
@@ -156,7 +156,7 @@ fun PermissionRationaleSheet(
                         if (state.isPermanentlyDenied) onOpenSettings() else onRetry()
                     },
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = ElectricAmber,
+                        containerColor = ForgeBlue,
                         contentColor = ForgeBackground
                     ),
                     modifier = Modifier.weight(1f)

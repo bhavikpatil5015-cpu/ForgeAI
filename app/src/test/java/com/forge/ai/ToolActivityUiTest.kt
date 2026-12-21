@@ -55,7 +55,7 @@ class ToolActivityUiTest {
 
         assertEquals("20 ms", formatToolDuration(20))
         assertEquals("8.7s", formatToolDuration(8700))
-        assertEquals("openrouter/free", formatShortModelLabel("openrouter/free"))
+        assertEquals("kado", formatShortModelLabel("kado"))
         assertEquals("glm-5.3", formatShortModelLabel("z-ai/glm-5.3:free"))
         assertEquals("flint-v1.1", formatShortModelLabel("recursive/flint-v1.1:free"))
     }

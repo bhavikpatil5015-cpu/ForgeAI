@@ -4,26 +4,32 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
 import android.net.NetworkCapabilities
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 
-class NetworkMonitor(context: Context) {
+class NetworkMonitor(context: Context, scope: CoroutineScope) {
     private val connectivityManager =
-        context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager
+        runCatching { context.getSystemService(Context.CONNECTIVITY_SERVICE) as? ConnectivityManager }.getOrNull()
 
     fun isCurrentlyOnline(): Boolean {
-        val cm = connectivityManager ?: return true
-        val network = cm.activeNetwork ?: return false
-        val caps = cm.getNetworkCapabilities(network) ?: return false
-        return caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+        val cm = connectivityManager ?: return false
+        return try {
+            val network = cm.activeNetwork ?: return false
+            cm.getNetworkCapabilities(network)?.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) == true
+        } catch (_: RuntimeException) {
+            false
+        }
     }
 
     val isOnlineFlow: Flow<Boolean> = callbackFlow {
         val cm = connectivityManager
         if (cm == null) {
-            trySend(true)
+            trySend(false)
             awaitClose {}
             return@callbackFlow
         }
@@ -48,5 +54,9 @@ class NetworkMonitor(context: Context) {
         awaitClose {
             runCatching { cm.unregisterNetworkCallback(callback) }
         }
-    }.distinctUntilChanged()
+    }.shareNetworkStatus(scope)
 }
+
+// Share one Android callback across account, sync, inference and UI collectors.
+internal fun Flow<Boolean>.shareNetworkStatus(scope: CoroutineScope): Flow<Boolean> =
+    distinctUntilChanged().shareIn(scope, SharingStarted.WhileSubscribed(replayExpirationMillis = 0), replay = 1)

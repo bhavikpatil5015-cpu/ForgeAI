@@ -1,125 +1,63 @@
 package com.forge.ai.ui.components
 
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
-import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import android.graphics.BitmapFactory
+import android.util.Base64
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.CameraAlt
-import androidx.compose.material.icons.filled.Description
-import androidx.compose.material.icons.filled.PhotoLibrary
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
-import androidx.compose.runtime.Composable
-import androidx.compose.ui.Alignment
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.unit.dp
-import com.forge.ai.ui.theme.ElectricAmber
-import com.forge.ai.ui.theme.ForgeHairline
-import com.forge.ai.ui.theme.ForgeSurface
-import com.forge.ai.ui.theme.ForgeTextPrimary
-import com.forge.ai.ui.theme.ForgeTextSecondary
+import com.forge.ai.platform.AttachmentItem
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AttachmentSheet(
-    onDismiss: () -> Unit,
-    onTakePhoto: () -> Unit,
-    onPickMedia: () -> Unit,
-    onPickDocuments: () -> Unit
+    expanded:Boolean,
+    onDismiss:()->Unit,
+    onTakePhoto:()->Unit,
+    onPickMedia:()->Unit,
+    onPickDocuments:()->Unit,
+    onPickFiles:()->Unit
 ) {
-    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
-
-    ModalBottomSheet(
-        onDismissRequest = onDismiss,
-        sheetState = sheetState,
-        containerColor = ForgeSurface,
-        shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-    ) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .navigationBarsPadding()
-                .padding(horizontal = 22.dp, vertical = 10.dp)
-        ) {
-            Text(
-                text = "Attach to Forge AI",
-                style = MaterialTheme.typography.titleLarge,
-                color = ForgeTextPrimary,
-                modifier = Modifier.padding(bottom = 12.dp)
-            )
-
-            AttachmentOptionRow(
-                icon = Icons.Default.CameraAlt,
-                title = "Camera",
-                subtitle = "Take a photo right now",
-                onClick = {
-                    onDismiss()
-                    onTakePhoto()
-                }
-            )
-            HorizontalDivider(thickness = 0.5.dp, color = ForgeHairline)
-            AttachmentOptionRow(
-                icon = Icons.Default.PhotoLibrary,
-                title = "Photos & Videos",
-                subtitle = "Pick from gallery (no broad storage access)",
-                onClick = {
-                    onDismiss()
-                    onPickMedia()
-                }
-            )
-            HorizontalDivider(thickness = 0.5.dp, color = ForgeHairline)
-            AttachmentOptionRow(
-                icon = Icons.Default.Description,
-                title = "Files & Documents",
-                subtitle = "PDF, TXT, MD, CSV, JSON, code files",
-                onClick = {
-                    onDismiss()
-                    onPickDocuments()
-                }
-            )
-            Spacer(Modifier.height(14.dp))
+    ForgeDropdownMenu(expanded,onDismiss) {
+        listOf(Triple("Camera",Icons.Outlined.CameraAlt,onTakePhoto),
+            Triple("Images",Icons.Outlined.PhotoLibrary,onPickMedia),
+            Triple("Text documents",Icons.Outlined.Description,onPickDocuments),
+            Triple("Import files",Icons.Outlined.FolderOpen,onPickFiles)).forEach { (name,icon,select) ->
+            DropdownMenuItem({Text(name)}, {onDismiss();select()},modifier=Modifier.heightIn(min=48.dp),leadingIcon={Icon(icon,null,tint=MaterialTheme.colorScheme.primary)})
         }
     }
 }
 
 @Composable
-private fun AttachmentOptionRow(
-    icon: ImageVector,
-    title: String,
-    subtitle: String,
-    onClick: () -> Unit
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(onClick = onClick)
-            .padding(vertical = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Icon(
-            imageVector = icon,
-            contentDescription = null,
-            tint = ElectricAmber,
-            modifier = Modifier.size(22.dp)
-        )
-        Spacer(Modifier.width(14.dp))
-        Column {
-            Text(title, style = MaterialTheme.typography.bodyLarge, color = ForgeTextPrimary)
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = ForgeTextSecondary)
-        }
+fun AttachmentPreview(item:AttachmentItem) {
+    val thumb by produceState<android.graphics.Bitmap?>(null,item.id) {
+        val data=item.imageDataUri ?: return@produceState
+        value = attachmentThumbnail(data, 256)
     }
+    val bitmap=thumb
+    if(bitmap!=null) Image(bitmap.asImageBitmap(),item.name,Modifier.size(44.dp).clip(RoundedCornerShape(10.dp)),
+        contentScale=ContentScale.Crop)
+    else Icon(Icons.Outlined.Description,null,Modifier.size(22.dp),tint=MaterialTheme.colorScheme.primary)
 }
+
+internal suspend fun attachmentThumbnail(data: String, maxSide: Int): android.graphics.Bitmap? =
+    withContext(Dispatchers.Default) {
+        runCatching {
+            val bytes=Base64.decode(data.substringAfter(','),Base64.DEFAULT)
+            val options=BitmapFactory.Options().apply { inJustDecodeBounds=true }
+            BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)
+            options.inJustDecodeBounds=false
+            while(maxOf(options.outWidth,options.outHeight)/options.inSampleSize.coerceAtLeast(1)>maxSide)
+                options.inSampleSize=options.inSampleSize.coerceAtLeast(1)*2
+            BitmapFactory.decodeByteArray(bytes,0,bytes.size,options)
+        }.getOrNull()
+    }

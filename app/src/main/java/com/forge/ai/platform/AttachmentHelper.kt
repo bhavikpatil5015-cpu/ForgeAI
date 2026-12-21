@@ -21,6 +21,7 @@ data class AttachmentItem(
     val mimeType: String,
     val textSnippet: String? = null,
     val workspaceRelPath: String? = null,
+    val taskFile: File? = null,
     val imageDataUri: String? = null
 ) {
     val formattedSize: String
@@ -56,7 +57,7 @@ object AttachmentHelper {
             }
         }
 
-        val mime = context.contentResolver.getType(uri) ?: "application/octet-stream"
+        val mime = runCatching { context.contentResolver.getType(uri) }.getOrNull() ?: "application/octet-stream"
         val isTextLike = mime.startsWith("text/") ||
             mime.contains("json") ||
             mime.contains("xml") ||
@@ -140,10 +141,13 @@ object AttachmentHelper {
         }.getOrNull()
     }
 
-    suspend fun copyToWorkspaceUploads(context: Context, uri: Uri, rawName: String): File? = withContext(Dispatchers.IO) {
+    suspend fun copyToWorkspaceUploads(context: Context, uri: Uri, rawName: String, task:Boolean=false): File? = withContext(Dispatchers.IO) {
         val safeName = rawName.replace(Regex("[^a-zA-Z0-9._-]"), "_").trimStart('.')
             .ifBlank { "upload_${System.currentTimeMillis()}" }
-        val uploadsDir = File(File(context.filesDir, "workspace"), "uploads").apply { mkdirs() }
+        if(safeName.length>200) return@withContext null
+        val parent=if(task) File(context.cacheDir,"task-inputs") else File(context.filesDir,"workspace/uploads")
+        val uploadsDir=File(parent,UUID.randomUUID().toString())
+        if (!uploadsDir.mkdirs()) return@withContext null
         val dest = File(uploadsDir, safeName)
         runCatching {
             context.contentResolver.openInputStream(uri)?.use { input ->
@@ -161,6 +165,6 @@ object AttachmentHelper {
                 }
             } ?: return@runCatching null
             dest
-        }.getOrNull()
+        }.getOrNull().also { if(it==null) uploadsDir.deleteRecursively() }
     }
 }

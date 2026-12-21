@@ -1,7 +1,7 @@
 package com.forge.ai.domain.agent
 
-import com.forge.ai.domain.model.NimFunctionCall
-import com.forge.ai.domain.model.NimToolCall
+import com.forge.ai.domain.model.InferenceFunctionCall
+import com.forge.ai.domain.model.InferenceToolCall
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonObject
@@ -18,7 +18,7 @@ object ToolCallJsonRescue {
     fun rescueToolCallsFromText(
         content: String,
         availableToolNames: Set<String>
-    ): List<NimToolCall> {
+    ): List<InferenceToolCall> {
         if (content.isBlank() || availableToolNames.isEmpty()) return emptyList()
 
         val candidates = mutableListOf<String>()
@@ -37,7 +37,7 @@ object ToolCallJsonRescue {
             }
         }
 
-        val rescued = mutableListOf<NimToolCall>()
+        val rescued = mutableListOf<InferenceToolCall>()
         for (raw in candidates.distinct()) {
             val element = runCatching { json.parseToJsonElement(raw) }.getOrNull() ?: continue
             when (element) {
@@ -70,7 +70,7 @@ object ToolCallJsonRescue {
     private fun parseSingleCall(
         obj: JsonObject,
         availableToolNames: Set<String>
-    ): NimToolCall? {
+    ): InferenceToolCall? {
         val rawName = obj["name"]?.jsonPrimitive?.contentOrNull
             ?: obj["tool"]?.jsonPrimitive?.contentOrNull
             ?: obj["function"]?.let { runCatching { it.jsonObject["name"]?.jsonPrimitive?.contentOrNull }.getOrNull() }
@@ -88,10 +88,10 @@ object ToolCallJsonRescue {
             else -> argsElement.jsonPrimitive.contentOrNull?.takeIf { it.trim().startsWith("{") } ?: "{}"
         }
 
-        return NimToolCall(
+        return InferenceToolCall(
             id = "rescue_${UUID.randomUUID().toString().take(8)}",
             type = "function",
-            function = NimFunctionCall(name = resolvedName, arguments = argsJson)
+            function = InferenceFunctionCall(name = resolvedName, arguments = argsJson)
         )
     }
 

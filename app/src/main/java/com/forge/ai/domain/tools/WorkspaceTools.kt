@@ -19,8 +19,10 @@ import java.util.zip.ZipOutputStream
 class WorkspacePathEscapeException(message: String) : SecurityException(message)
 
 class WorkspaceTools(
-    private val workspaceRoot: File
+    private val workspaceRoot: File,
+    private val repository: com.forge.ai.data.local.WorkspaceRepository? = null
 ) {
+    private val nativeEditor by lazy { NativeEditingEngine(this, File(workspaceRoot.parentFile, "workspace_recovery")) }
     init {
         if (!workspaceRoot.exists()) {
             workspaceRoot.mkdirs()
@@ -96,6 +98,7 @@ class WorkspaceTools(
                     } else {
                         outFile.parentFile?.mkdirs()
                         var entryBytes = 0L
+                        if (!outFile.createNewFile()) return ToolResult("Archive conflict at $entryName. Existing file preserved.",true)
                         FileOutputStream(outFile).use { fos ->
                             while (true) {
                                 val read = zis.read(buffer)
@@ -139,6 +142,7 @@ class WorkspaceTools(
                 val children = dir.listFiles()?.sortedWith(compareBy({ !it.isDirectory }, { it.name })) ?: return
                 for (child in children) {
                     if (lines.size >= 200) break
+                    if (java.nio.file.Files.isSymbolicLink(child.toPath()) || child.name.startsWith(".forge-")) continue
                     val rel = child.canonicalFile.relativeTo(canonicalRoot).path
                     if (child.isDirectory) {
                         lines.add("$rel/")
@@ -163,13 +167,16 @@ class WorkspaceTools(
             if (!file.exists() || !file.isFile) {
                 return ToolResult("File not found: $filePath", isError = true)
             }
+            if (file.length()>1024*1024) return ToolResult("File exceeds the 1 MiB text limit",true)
             val probe = ByteArray(1024)
             val probeLen = FileInputStream(file).use { it.read(probe) }
             if (probeLen > 0 && probe.take(probeLen).any { it == 0.toByte() }) {
                 return ToolResult("Binary file detected ($filePath, ${file.length()} bytes). Use unzip_archive or list_files instead.", isError = true)
             }
 
-            val allLines = file.readLines(Charsets.UTF_8)
+            // The revision and displayed lines must describe the same read.
+            val snapshot=file.readText(Charsets.UTF_8)
+            val allLines = snapshot.reader().readLines()
             val from = ((startLine ?: 1) - 1).coerceIn(0, allLines.size)
             val to = (endLine ?: allLines.size).coerceIn(from, allLines.size)
 
@@ -182,7 +189,7 @@ class WorkspaceTools(
                 }
                 sb.append(line)
             }
-            ToolResult(sb.toString().ifBlank { "(empty file)" })
+            ToolResult("Revision: ${NativeEditingEngine.revision(snapshot)}\n" + sb.toString().ifBlank { "(empty file)" })
         } catch (e: WorkspacePathEscapeException) {
             ToolResult("Security blocked: ${e.message}", isError = true)
         } catch (e: Exception) {
@@ -202,14 +209,16 @@ class WorkspaceTools(
 
             startDir.walkTopDown()
                 .maxDepth(6)
-                .filter { it.isFile && it.length() <= 1024 * 1024 }
+                .onEnter { !java.nio.file.Files.isSymbolicLink(it.toPath()) && !it.name.startsWith(".forge-") }
+                .filter { it.isFile && !java.nio.file.Files.isSymbolicLink(it.toPath()) && !it.name.startsWith(".forge-") && it.length() <= 1024 * 1024 }
+                .takeWhile { matches.size<50 }
                 .forEach { file ->
                     if (matches.size >= 50) return@forEach
                     if (!extFilter.isNullOrEmpty() && file.extension.lowercase() != extFilter) return@forEach
                     val rel = file.canonicalFile.relativeTo(canonicalRoot).path
                     runCatching {
                         file.useLines(Charsets.UTF_8) { seq ->
-                            seq.forEachIndexed { idx, line ->
+                            seq.takeWhile { matches.size<50 }.forEachIndexed { idx, line ->
                                 if (matches.size >= 50) return@forEachIndexed
                                 if (line.contains(query, ignoreCase = true)) {
                                     matches.add("$rel:${idx + 1}: ${line.trim().take(140)}")
@@ -249,9 +258,11 @@ class WorkspaceTools(
             destZip.parentFile?.mkdirs()
 
             var count = 0
+            if (!destZip.createNewFile()) return ToolResult("Archive already exists. Choose another name.",true)
             ZipOutputStream(FileOutputStream(destZip)).use { zos ->
                 val base = if (src.isDirectory) src.canonicalFile else src.parentFile!!.canonicalFile
-                src.walkTopDown().filter { it.isFile && it.canonicalPath != destZip.canonicalPath }.forEach { f ->
+                src.walkTopDown().onEnter { !java.nio.file.Files.isSymbolicLink(it.toPath()) }
+                    .filter { it.isFile && !java.nio.file.Files.isSymbolicLink(it.toPath()) && it.canonicalPath != destZip.canonicalPath }.forEach { f ->
                     val entryName = f.canonicalFile.relativeTo(base).path.replace('\\', '/')
                     zos.putNextEntry(ZipEntry(entryName))
                     FileInputStream(f).use { it.copyTo(zos) }
@@ -275,7 +286,7 @@ class WorkspaceTools(
         SearchFilesTool(),
         WriteFileTool(),
         CreateZipTool()
-    )
+    ) + developmentTools()
 
     private inner class UnzipTool : AgentTool {
         override val name = "unzip_archive"
@@ -360,14 +371,22 @@ class WorkspaceTools(
             putJsonObject("properties") {
                 putJsonObject("path") { put("type", "string") }
                 putJsonObject("content") { put("type", "string") }
+                putJsonObject("expected_revision") { put("type", "string"); put("description", "Revision from read_file; required when replacing an existing file") }
             }
             put("required", buildJsonArray { add(JsonPrimitive("path")); add(JsonPrimitive("content")) })
         }
-        override suspend fun execute(args: JsonObject): ToolResult =
-            writeFile(
-                args["path"]?.jsonPrimitive?.contentOrNull.orEmpty(),
-                args["content"]?.jsonPrimitive?.contentOrNull ?: ""
-            )
+        override suspend fun execute(args: JsonObject): ToolResult {
+            val path = args["path"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val target = resolveSafePath(path)
+            val expected = args["expected_revision"]?.jsonPrimitive?.contentOrNull
+            if (target.length()>1024*1024) return ToolResult("File exceeds editor limit",true)
+            if (repository==null && target.exists() && (expected.isNullOrBlank() || expected != NativeEditingEngine.revision(target.readText())))
+                return ToolResult("Existing file requires its current revision from read_file; no overwrite occurred", true)
+            return repository?.writeFile(path, args["content"]?.jsonPrimitive?.contentOrNull ?: "",expected.orEmpty())?.fold(
+                onSuccess = { ToolResult("Wrote '${it.name}' (${it.sizeBytes} bytes).") },
+                onFailure = { ToolResult("Write failed: ${it.message}", true) }
+            ) ?: writeFile(path, args["content"]?.jsonPrimitive?.contentOrNull ?: "")
+        }
     }
 
     private inner class CreateZipTool : AgentTool {
@@ -386,6 +405,77 @@ class WorkspaceTools(
                 args["source_path"]?.jsonPrimitive?.contentOrNull.orEmpty(),
                 args["zip_name"]?.jsonPrimitive?.contentOrNull.orEmpty()
             )
+    }
+
+    private fun developmentTools(): List<AgentTool> {
+        fun stringArg(args: JsonObject, key: String) = args[key]?.jsonPrimitive?.contentOrNull.orEmpty()
+        fun tool(toolName: String, toolDescription: String, required: List<String>, optional: List<String> = emptyList(), action: suspend (JsonObject) -> ToolResult): AgentTool = object : AgentTool {
+            override val name = toolName
+            override val description = toolDescription
+            override val parametersSchema = buildJsonObject {
+                put("type", "object")
+                putJsonObject("properties") { (required + optional).forEach { key -> putJsonObject(key) { put("type", "string") } } }
+                put("required", buildJsonArray { required.forEach { add(JsonPrimitive(it)) } })
+            }
+            override suspend fun execute(args: JsonObject) = try { action(args) } catch (error: Exception) {
+                if (error is kotlinx.coroutines.CancellationException) throw error
+                ToolResult("$toolName failed: ${error.message}", true)
+            }
+        }
+        return listOf(
+            tool("create_project", "Create a named project folder in the Forge workspace.", listOf("name")) { args ->
+                val ok = repository?.createProject(stringArg(args, "name")) == true
+                ToolResult(if (ok) "Project created" else "Project could not be created", !ok)
+            },
+            tool("create_directory", "Create a directory in the shared workspace.", listOf("path")) { args ->
+                val ok = repository?.createDirectory(stringArg(args, "path")) == true
+                ToolResult(if (ok) "Directory created" else "Directory could not be created", !ok)
+            },
+            tool("rename_file", "Rename a workspace file without overwriting an existing destination.", listOf("from", "to")) { args ->
+                val ok = repository?.renameFile(stringArg(args, "from"), stringArg(args, "to")) == true
+                ToolResult(if (ok) "File renamed" else "Rename rejected", !ok)
+            },
+            tool("delete_file", "Delete one workspace file after user confirmation.", listOf("path")) { args ->
+                val ok = repository?.deleteFile(stringArg(args, "path")) == true
+                ToolResult(if (ok) "File deleted" else "Delete rejected", !ok)
+            },
+            tool("search_code", "Search relevant source files and return matching paths and lines.", listOf("query"), listOf("path", "file_ext")) { args ->
+                searchInFiles(stringArg(args, "query"), stringArg(args, "path").ifBlank { null }, stringArg(args, "file_ext").ifBlank { null })
+            },
+            tool("get_project_structure", "Inspect a bounded project directory tree.", listOf("path")) { args ->
+                listFiles(stringArg(args, "path"), 4)
+            },
+            tool("inspect_dependencies", "Read existing project dependency manifests only.", listOf("path")) { args ->
+                val root = stringArg(args, "path").trimEnd('/')
+                val manifests = listOf("package.json", "build.gradle.kts", "build.gradle", "settings.gradle.kts", "Cargo.toml", "go.mod", "pyproject.toml", "requirements.txt")
+                val found = manifests.mapNotNull { manifest ->
+                    val path = if (root.isBlank()) manifest else "$root/$manifest"
+                    resolveSafePath(path).takeIf { it.isFile }?.let { "$path\n${it.readText().take(5000)}" }
+                }
+                ToolResult(found.joinToString("\n\n").ifBlank { "No supported dependency manifest found" }.take(12000))
+            },
+            tool("apply_patch", "Apply a unified diff to one file; requires its current SHA-256 revision.", listOf("path", "patch", "expected_revision")) { args ->
+                val path = stringArg(args, "path")
+                val change = nativeEditor.patch(path, stringArg(args, "patch"), stringArg(args, "expected_revision"))
+                repository?.writeFile(path, change.after.orEmpty(),stringArg(args,"expected_revision"))?.fold(
+                    onSuccess = { ToolResult("Patch applied to $path\n${change.diff}") },
+                    onFailure = { ToolResult("Patch failed: ${it.message}", true) }
+                ) ?: ToolResult("Shared repository unavailable", true)
+            },
+            tool("get_file_diff", "Compare a saved version with the current file; use version 'latest' for the most recent saved version.", listOf("path"), listOf("version")) { args ->
+                val path = stringArg(args, "path")
+                val repo = repository ?: return@tool ToolResult("Shared repository unavailable", true)
+                val version = stringArg(args, "version").takeUnless { it.isBlank() || it == "latest" } ?: repo.fileVersions(path).firstOrNull().orEmpty()
+                val old = repo.readVersion(path, version)
+                    ?: return@tool ToolResult("Saved version not found", true)
+                val now = repo.readFile(path).getOrElse { return@tool ToolResult("File not found", true) }
+                ToolResult(NativeFileChange(path = path, before = FileSnapshot(path, old, NativeEditingEngine.revision(old), true), after = now).diff.take(12000))
+            },
+            tool("restore_file_version", "Restore a saved version after approval using current read_file revision.", listOf("path", "version","expected_revision")) { args ->
+                val ok = repository?.restoreVersion(stringArg(args, "path"), stringArg(args, "version"),stringArg(args,"expected_revision")) == true
+                ToolResult(if (ok) "Version restored" else "Restore rejected", !ok)
+            }
+        )
     }
 
     companion object {

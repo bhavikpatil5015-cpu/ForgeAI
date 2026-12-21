@@ -19,7 +19,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.forge.ai.ui.theme.ElectricAmber
+import com.forge.ai.ui.theme.ForgeBlue
 import com.forge.ai.ui.theme.ForgeHairline
 import com.forge.ai.ui.theme.ForgeSurface
 import com.forge.ai.ui.theme.ForgeTextPrimary
@@ -39,31 +39,38 @@ fun ForgeMarkdownRenderer(
 ) {
     val context = LocalContext.current
     val cleanedMarkdown = remember(rawMarkdown) {
-        stripThinkingTags(rawMarkdown)
+        if(rawMarkdown.contains("<think>",true)) stripThinkingTags(rawMarkdown) else rawMarkdown
     }
     if (cleanedMarkdown.isEmpty()) return
 
-    val style = remember(isError) {
+    val localForgeTextPrimary = ForgeTextPrimary
+    val localForgeTextSecondary = ForgeTextSecondary
+    val localForgeHairline = ForgeHairline
+    val localForgeSurface = ForgeSurface
+    val accent=androidx.compose.material3.MaterialTheme.colorScheme.primary
+    val literalColor=androidx.compose.material3.MaterialTheme.colorScheme.tertiary
+    val errorColor=androidx.compose.material3.MaterialTheme.colorScheme.error
+    val style = remember(isError,accent,errorColor,literalColor, localForgeTextPrimary, localForgeTextSecondary, localForgeHairline, localForgeSurface) {
         markdownStyle {
             paragraph {
-                fontSize = 15.5.sp
-                lineHeight = 24.sp
-                color = if (isError) Color(0xFFF87171) else ForgeTextPrimary
+                fontSize = 15.sp
+                lineHeight = 22.sp
+                color = if (isError) errorColor else localForgeTextPrimary
                 marginBottom = 10.dp
             }
             h1 {
-                fontSize = 20.sp
-                lineHeight = 26.sp
-                fontWeight = FontWeight.Bold
-                color = ForgeTextPrimary
+                fontSize = 18.sp
+                lineHeight = 24.sp
+                fontWeight = FontWeight.SemiBold
+                color = localForgeTextPrimary
                 marginTop = 14.dp
                 marginBottom = 8.dp
             }
             h2 {
                 fontSize = 18.sp
-                lineHeight = 24.sp
+                lineHeight = 25.sp
                 fontWeight = FontWeight.SemiBold
-                color = ForgeTextPrimary
+                color = localForgeTextPrimary
                 marginTop = 12.dp
                 marginBottom = 6.dp
             }
@@ -71,28 +78,28 @@ fun ForgeMarkdownRenderer(
                 fontSize = 16.sp
                 lineHeight = 22.sp
                 fontWeight = FontWeight.SemiBold
-                color = ForgeTextPrimary
+                color = localForgeTextPrimary
                 marginTop = 10.dp
                 marginBottom = 4.dp
             }
             link {
-                color = ElectricAmber
+                color = accent
                 textDecoration = TextDecoration.None
             }
             code {
                 fontFamily = FontFamily.Monospace
-                fontSize = 13.5.sp
-                color = ForgeTextPrimary
-                backgroundColor = Color(0xFF171A21)
-                borderColor = ForgeHairline
+                fontSize = 13.sp
+                color = localForgeTextPrimary
+                backgroundColor = localForgeSurface
+                borderColor = localForgeHairline
             }
             codeBlock {
                 fontFamily = FontFamily.Monospace
                 fontSize = 13.sp
                 lineHeight = 19.sp
-                color = ForgeTextPrimary
-                backgroundColor = Color(0xFF12151C)
-                borderColor = ForgeHairline
+                color = localForgeTextPrimary
+                backgroundColor = localForgeSurface
+                borderColor = localForgeHairline
                 borderWidth = 1.dp
                 cornerRadius = 12.dp
                 padding = 14.dp
@@ -102,45 +109,45 @@ fun ForgeMarkdownRenderer(
             blockquote {
                 fontSize = 15.sp
                 lineHeight = 23.sp
-                color = ForgeTextSecondary
-                borderColor = ElectricAmber
+                color = localForgeTextSecondary
+                borderColor = ForgeBlue
                 borderWidth = 2.dp
-                backgroundColor = Color(0xFF12151C)
+                backgroundColor = localForgeSurface
                 cornerRadius = 8.dp
                 padding = 10.dp
                 gapWidth = 10.dp
             }
             list {
-                fontSize = 15.5.sp
-                lineHeight = 24.sp
-                color = ForgeTextPrimary
-                bulletColor = ElectricAmber
-                markerColor = ElectricAmber
+                fontSize = 15.sp
+                lineHeight = 22.sp
+                color = localForgeTextPrimary
+                bulletColor = ForgeBlue
+                markerColor = accent
                 markerFontWeight = FontWeight.SemiBold
                 gapWidth = 8.dp
             }
             table {
                 fontSize = 14.sp
                 lineHeight = 20.sp
-                color = ForgeTextPrimary
-                headerBackgroundColor = ForgeSurface
-                headerTextColor = ForgeTextPrimary
+                color = localForgeTextPrimary
+                headerBackgroundColor = localForgeSurface
+                headerTextColor = localForgeTextPrimary
                 rowEvenBackgroundColor = Color.Transparent
-                rowOddBackgroundColor = Color(0x05FFFFFF)
-                borderColor = Color(0x14FFFFFF)
+                rowOddBackgroundColor = localForgeTextPrimary.copy(alpha=.04f)
+                borderColor = localForgeHairline
                 borderWidth = 1.dp
                 cornerRadius = 10.dp
                 cellPaddingHorizontal = 12.dp
-                cellPaddingVertical = 8.dp
+                cellPaddingVertical = 5.dp
             }
             codeHighlight {
-                keyword = Color(0xFFFF7A18)
-                string = Color(0xFFA5D6A7)
-                function = Color(0xFF7DD3FC)
-                comment = Color(0xFF8E95A5)
-                number = Color(0xFFFBBF24)
-                type = Color(0xFFC4B5FD)
-                operator = Color(0xFF94A3B8)
+                keyword = accent
+                string = literalColor
+                function = accent
+                comment = localForgeTextSecondary
+                number = literalColor
+                type = accent
+                operator = localForgeTextPrimary
             }
         }
     }
@@ -150,6 +157,10 @@ fun ForgeMarkdownRenderer(
     MarkdownPlugins(CodeHighlightPlugin, LatexMathPlugin) {
         Column(modifier = modifier.fillMaxWidth()) {
             segments.forEach { (isTable, segmentText) ->
+                val codeFence = remember(segmentText) { codeFencePattern.matchEntire(segmentText.trimEnd()) }
+                if (codeFence != null) {
+                    CodeBlockCard(codeFence.groupValues[1].ifBlank { "Plain text" }, codeFence.groupValues[2].trimEnd())
+                } else {
                 val textBlock: @Composable (Modifier) -> Unit = { m ->
                     EnrichedMarkdownText(
                         markdown = segmentText,
@@ -157,11 +168,13 @@ fun ForgeMarkdownRenderer(
                         style = style,
                         selectable = true,
                         onLinkClick = { url ->
+                            val uri = Uri.parse(url)
+                            if (uri.scheme !in setOf("https", "http") || uri.host.isNullOrBlank() || uri.encodedUserInfo != null) return@EnrichedMarkdownText
                             runCatching {
-                                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+                                val intent = Intent(Intent.ACTION_VIEW, uri)
                                 context.startActivity(intent)
                             }.onFailure { err ->
-                                Log.w("ForgeMarkdown", "Unable to open link: $url", err)
+                                Log.w("ForgeMarkdown", "Unable to open link", err)
                             }
                         },
                         onPluginEvent = { event ->
@@ -180,12 +193,15 @@ fun ForgeMarkdownRenderer(
                 } else {
                     textBlock(Modifier.fillMaxWidth())
                 }
+                }
             }
         }
     }
 }
 
-private fun splitMarkdownSegments(markdown: String): List<Pair<Boolean, String>> {
+private val codeFencePattern = Regex("^\\x60{3}([\\w+.-]*)[^\\S\\n]*\\n([\\s\\S]*?)(?:\\n?[ \\t]*\\x60{3})?$")
+
+internal fun splitMarkdownSegments(markdown: String): List<Pair<Boolean, String>> {
     val lines = markdown.lines()
     val segments = mutableListOf<Pair<Boolean, String>>()
     val buf = mutableListOf<String>()
@@ -202,7 +218,12 @@ private fun splitMarkdownSegments(markdown: String): List<Pair<Boolean, String>>
     for (line in lines) {
         val trimmed = line.trim()
         if (trimmed.startsWith("```")) {
+            if (!inCodeFence && buf.isNotEmpty()) flush()
+            inTable = false
             inCodeFence = !inCodeFence
+            buf.add(line)
+            if (!inCodeFence) flush()
+            continue
         }
         val looksLikeTableRow = !inCodeFence && trimmed.startsWith("|") && trimmed.endsWith("|") && trimmed.length >= 2
         if (looksLikeTableRow != inTable) {
@@ -221,8 +242,10 @@ data class ThinkingBlock(
     val isThinkingInProgress: Boolean
 )
 
+private val reasoningTags=Regex("<think>([\\s\\S]*?)</think>", RegexOption.IGNORE_CASE)
 fun extractThinkingBlock(input: String): ThinkingBlock {
-    val closedRegex = Regex("<think>([\\s\\S]*?)</think>", RegexOption.IGNORE_CASE)
+    if(!input.contains("<think>",true)) return ThinkingBlock("",input.trim(),false)
+    val closedRegex = reasoningTags
     val closedMatches = closedRegex.findAll(input).toList()
     val collected = StringBuilder()
     closedMatches.forEach { m ->

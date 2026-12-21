@@ -48,7 +48,7 @@ import com.forge.ai.domain.model.ForgeSkill
 import com.forge.ai.domain.model.SkillCategory
 import com.forge.ai.ui.components.ForgeCompactSwitch
 import com.forge.ai.ui.components.ForgeLabeledField
-import com.forge.ai.ui.theme.ElectricAmber
+import com.forge.ai.ui.theme.ForgeBlue
 import com.forge.ai.ui.theme.ForgeBackground
 import com.forge.ai.ui.theme.ForgeHairline
 import com.forge.ai.ui.theme.ForgeSurface
@@ -106,7 +106,7 @@ fun SkillsScreen(
                     onClick = { showCreateDialog = true },
                     modifier = Modifier.size(44.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = "New Skill", tint = ElectricAmber)
+                    Icon(Icons.Default.Add, contentDescription = "New Skill", tint = ForgeBlue)
                 }
             }
         )
@@ -168,13 +168,13 @@ fun SkillsScreen(
                             Spacer(Modifier.width(8.dp))
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = if (skill.isEnabled) ElectricAmber.copy(alpha = 0.14f) else ForgeSurface,
-                                border = BorderStroke(0.5.dp, if (skill.isEnabled) ElectricAmber else ForgeHairline)
+                                color = if (skill.isEnabled) ForgeBlue.copy(alpha = 0.14f) else ForgeSurface,
+                                border = BorderStroke(0.5.dp, if (skill.isEnabled) ForgeBlue else ForgeHairline)
                             ) {
                                 Text(
                                     text = skill.roleBadge.uppercase(),
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (skill.isEnabled) ElectricAmber else ForgeTextSecondary,
+                                    color = if (skill.isEnabled) ForgeBlue else ForgeTextSecondary,
                                     modifier = Modifier.padding(horizontal = 7.dp, vertical = 2.dp)
                                 )
                             }
@@ -273,7 +273,7 @@ fun SkillsScreen(
                         }
                     }
                 ) {
-                    Text("Save Skill", color = ElectricAmber)
+                    Text("Save Skill", color = ForgeBlue)
                 }
             }
         )
@@ -288,8 +288,8 @@ private fun SkillFilterPill(
 ) {
     Surface(
         shape = RoundedCornerShape(20.dp),
-        color = if (selected) ElectricAmber.copy(alpha = 0.14f) else ForgeSurface,
-        border = BorderStroke(1.dp, if (selected) ElectricAmber else ForgeHairline),
+        color = if (selected) ForgeBlue.copy(alpha = 0.14f) else ForgeSurface,
+        border = BorderStroke(1.dp, if (selected) ForgeBlue else ForgeHairline),
         modifier = Modifier.clickable(onClick = onClick)
     ) {
         Text(
@@ -297,7 +297,7 @@ private fun SkillFilterPill(
             style = MaterialTheme.typography.labelMedium.copy(
                 fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium
             ),
-            color = if (selected) ElectricAmber else ForgeTextPrimary,
+            color = if (selected) ForgeBlue else ForgeTextPrimary,
             modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp)
         )
     }

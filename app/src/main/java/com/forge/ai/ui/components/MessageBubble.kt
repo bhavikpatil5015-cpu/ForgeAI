@@ -1,4 +1,7 @@
 package com.forge.ai.ui.components
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.material.icons.filled.MoreHoriz
 
 import android.content.ClipData
 import android.content.Intent
@@ -27,6 +30,7 @@ import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -63,6 +67,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -96,8 +101,9 @@ import com.forge.ai.domain.model.MessageRole
 import com.forge.ai.domain.model.ToolExecutionLog
 import com.forge.ai.domain.model.ToolStatus
 import com.forge.ai.domain.tools.WebTools
-import com.forge.ai.ui.theme.ElectricAmber
+import com.forge.ai.ui.theme.ForgeBlue
 import com.forge.ai.ui.theme.ForgeComposerFill
+import com.forge.ai.ui.theme.ForgeSurface
 import com.forge.ai.ui.theme.ForgeError
 import com.forge.ai.ui.theme.ForgeHairline
 import com.forge.ai.ui.theme.ForgeTextMuted
@@ -115,6 +121,7 @@ fun MessageBubble(
     isSpeakingThisMessage: Boolean = false,
     hasLiveBrowserPreview: Boolean = false,
     onOpenBrowserPreview: (() -> Unit)? = null,
+    onExportActivity: ((String) -> Unit)? = null,
     onReadAloudToggle: ((String) -> Unit)? = null,
     onRegenerate: (() -> Unit)? = null,
     onConfigureApiKey: (() -> Unit)? = null,
@@ -127,10 +134,8 @@ fun MessageBubble(
     val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val haptics = LocalHapticFeedback.current
-    var visible by remember(message.id) { mutableStateOf(false) }
     var copiedFlash by remember { mutableStateOf(false) }
 
-    LaunchedEffect(message.id) { visible = true }
     LaunchedEffect(copiedFlash) {
         if (copiedFlash) {
             delay(1400)
@@ -138,17 +143,7 @@ fun MessageBubble(
         }
     }
 
-    AnimatedVisibility(
-        visible = visible,
-        enter = fadeIn(animationSpec = spring(stiffness = Spring.StiffnessMediumLow)) +
-            slideInVertically(
-                initialOffsetY = { it / 6 },
-                animationSpec = spring(
-                    dampingRatio = Spring.DampingRatioLowBouncy,
-                    stiffness = Spring.StiffnessMediumLow
-                )
-            )
-    ) {
+    androidx.compose.runtime.key(message.id) {
         if (isUser) {
             var showUserMenu by remember { mutableStateOf(false) }
             Row(
@@ -158,7 +153,7 @@ fun MessageBubble(
                 Box {
                     Surface(
                         modifier = Modifier
-                            .widthIn(max = 300.dp)
+                            .widthIn(max = 540.dp)
                             .clickable(enabled = onRememberMessage != null) { showUserMenu = true },
                         shape = RoundedCornerShape(
                             topStart = 18.dp,
@@ -168,7 +163,7 @@ fun MessageBubble(
                         ),
                         color = ForgeUserBubble
                     ) {
-                        Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)) {
+                        Column(modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
                             if (message.imageDataUris.isNotEmpty()) {
                                 Row(
                                     modifier = Modifier
@@ -177,38 +172,37 @@ fun MessageBubble(
                                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                                 ) {
                                     message.imageDataUris.forEach { dataUri ->
-                                        val bmp = remember(dataUri) {
-                                            runCatching {
-                                                val b64 = dataUri.substringAfter("base64,", "")
-                                                val bytes = Base64.decode(b64, Base64.DEFAULT)
-                                                BitmapFactory.decodeByteArray(bytes, 0, bytes.size)?.asImageBitmap()
-                                            }.getOrNull()
+                                        val bmp = androidx.compose.runtime.produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, dataUri) {
+                                            value = attachmentThumbnail(dataUri, 640)?.asImageBitmap()
                                         }
-                                        if (bmp != null) {
-                                            Image(
-                                                bitmap = bmp,
-                                                contentDescription = "Attached image",
-                                                contentScale = ContentScale.Crop,
-                                                modifier = Modifier
-                                                    .size(120.dp)
-                                                    .clip(RoundedCornerShape(12.dp))
-                                            )
+                                        Box(Modifier.size(120.dp).clip(RoundedCornerShape(12.dp))) {
+                                            bmp.value?.let { Image(it, "Attached image", contentScale = ContentScale.Crop,
+                                                modifier = Modifier.size(120.dp)) }
                                         }
                                     }
                                 }
                             }
                             if (message.content.isNotBlank()) {
+                                var expanded by rememberSaveable { mutableStateOf(false) }
+                                var overflow by rememberSaveable { mutableStateOf(false) }
+                                val lines=remember(message.content) { message.content.lineSequence().count() }
                                 SelectionContainer {
                                     Text(
                                         text = message.content,
+                                        maxLines=if(expanded) Int.MAX_VALUE else 7,
+                                        overflow=TextOverflow.Ellipsis,
+                                        onTextLayout={ if(!expanded) overflow=it.hasVisualOverflow },
                                         style = MaterialTheme.typography.bodyLarge,
                                         color = ForgeTextPrimary
                                     )
                                 }
+                                if(overflow || expanded) TextButton(onClick={expanded=!expanded}) {
+                                    Text(if(expanded) "Show less" else if(lines>7) "Show more ($lines lines)" else "Show more")
+                                }
                             }
                         }
                     }
-                    DropdownMenu(
+                    ForgeDropdownMenu(
                         expanded = showUserMenu,
                         onDismissRequest = { showUserMenu = false }
                     ) {
@@ -227,93 +221,37 @@ fun MessageBubble(
             Column(
                 modifier = modifier
                     .fillMaxWidth()
-                    .animateContentSize(
-                        animationSpec = spring(
-                            dampingRatio = Spring.DampingRatioNoBouncy,
-                            stiffness = Spring.StiffnessMediumLow
-                        )
-                    )
             ) {
                 val thinkingBlock = remember(message.content) { extractThinkingBlock(message.content) }
                 val cleanBody = thinkingBlock.visibleMarkdown
 
                 // Single modern collapsible Tool Activity Card
-                if (message.toolLogs.isNotEmpty() || (message.isStreaming && agentStatusText != null)) {
+                if (message.toolLogs.isNotEmpty()) {
                     ToolActivityCard(
                         toolLogs = message.toolLogs,
                         isRunning = message.isStreaming,
-                        liveStatus = agentStatusText,
-                        hasAnswerBody = cleanBody.isNotEmpty(),
-                        hasLiveBrowserPreview = hasLiveBrowserPreview && isLastAssistantMessage,
-                        onOpenBrowserPreview = onOpenBrowserPreview
+                        hasLiveBrowserPreview = hasLiveBrowserPreview && (isLastAssistantMessage || message.isStreaming),
+                        onOpenBrowserPreview = onOpenBrowserPreview,
+                        onExportActivity = onExportActivity
                     )
                     Spacer(Modifier.height(8.dp))
                 }
 
-                // Real Thinking card (only when <think> / reasoning_content exists)
-                if (thinkingBlock.thinkingText.isNotBlank() || thinkingBlock.isThinkingInProgress) {
-                    var thinkingExpanded by remember { mutableStateOf(false) }
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = ForgeComposerFill,
-                        border = BorderStroke(0.5.dp, ForgeHairline),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable { thinkingExpanded = !thinkingExpanded }
-                    ) {
-                        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.SpaceBetween,
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                Text(
-                                    text = if (thinkingBlock.isThinkingInProgress) "Thinking..." else "Thinking",
-                                    style = MaterialTheme.typography.labelMedium,
-                                    color = ElectricAmber
-                                )
-                                Text(
-                                    text = if (thinkingExpanded) "Hide" else "Show",
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ForgeTextMuted
-                                )
-                            }
-                            if (thinkingExpanded && thinkingBlock.thinkingText.isNotBlank()) {
-                                Spacer(Modifier.height(6.dp))
-                                Text(
-                                    text = thinkingBlock.thinkingText,
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = ForgeTextSecondary
-                                )
-                            }
-                        }
-                    }
-                    Spacer(Modifier.height(10.dp))
-                }
-
+                // Keep reasoning text private, including while a tag is incomplete.
                 // Open-canvas AI response typography via enriched-markdown-android
                 if (cleanBody.isNotEmpty()) {
                     ForgeMarkdownRenderer(
                         rawMarkdown = cleanBody,
                         isError = message.isError
                     )
-                } else if (message.isStreaming && message.toolLogs.isEmpty() && agentStatusText == null) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(8.dp)
-                    ) {
-                        StreamingTypingDots(color = ElectricAmber)
-                        Text(
-                            text = if (message.content.contains("<think>")) "Thinking…" else "Generating…",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = ForgeTextSecondary
-                        )
-                    }
+                }
+                if(message.isStreaming) {
+                    ProcessingStatus(message.toolLogs,agentStatusText)
                 }
 
                 // Actionable error button (Configure API Key)
                 if (message.isError && onConfigureApiKey != null &&
-                    (cleanBody.contains("API key", ignoreCase = true) ||
+                    (cleanBody.contains("sign-in",true) || cleanBody.contains("API key", ignoreCase = true) ||
                         cleanBody.contains("401") ||
                         cleanBody.contains("404") ||
                         cleanBody.contains("410"))
@@ -321,14 +259,14 @@ fun MessageBubble(
                     Spacer(Modifier.height(10.dp))
                     Surface(
                         shape = RoundedCornerShape(14.dp),
-                        color = ElectricAmber.copy(alpha = 0.14f),
-                        border = BorderStroke(0.5.dp, ElectricAmber.copy(alpha = 0.5f)),
+                        color = ForgeBlue.copy(alpha = 0.14f),
+                        border = BorderStroke(0.5.dp, ForgeBlue.copy(alpha = 0.5f)),
                         modifier = Modifier.clickable(onClick = onConfigureApiKey)
                     ) {
                         Text(
-                            text = "Configure API Key",
+                            text = "Open Kado settings",
                             style = MaterialTheme.typography.labelMedium,
-                            color = ElectricAmber,
+                            color = ForgeBlue,
                             maxLines = 1,
                             softWrap = false,
                             modifier = Modifier.padding(horizontal = 14.dp, vertical = 8.dp)
@@ -339,19 +277,20 @@ fun MessageBubble(
                 // Clickable Source Citation Pills under replies that used web_search / fetch_url / DeepWiki
                 val dedupedCitations = remember(message.citations) { WebTools.deduplicateCitations(message.citations) }
                 if (!message.isStreaming && dedupedCitations.isNotEmpty() && onOpenCitation != null) {
-                    Spacer(Modifier.height(10.dp))
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .horizontalScroll(rememberScrollState()),
-                        horizontalArrangement = Arrangement.spacedBy(8.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    var sourcesOpen by rememberSaveable(message.id) { mutableStateOf(false) }
+                    TextButton(onClick={sourcesOpen=!sourcesOpen}) {
+                        Icon(Icons.Default.Language,null,Modifier.size(16.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text(if(sourcesOpen) "Hide sources" else "Sources (${dedupedCitations.size})")
+                    }
+                    AnimatedVisibility(sourcesOpen) {
+                    Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
+                        horizontalArrangement=Arrangement.spacedBy(8.dp),verticalAlignment=Alignment.CenterVertically) {
                         dedupedCitations.forEach { src ->
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = Color(0xFF14171D),
-                                border = BorderStroke(1.dp, Color(0xFF242934)),
+                                color = ForgeSurface.copy(alpha=.96f),
+                                border = BorderStroke(0.75.dp, com.forge.ai.ui.theme.ForgeHairline),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable {
@@ -369,11 +308,11 @@ fun MessageBubble(
                                     Icon(
                                         imageVector = Icons.Default.Language,
                                         contentDescription = null,
-                                        tint = ElectricAmber,
+                                        tint = ForgeBlue,
                                         modifier = Modifier.size(13.dp)
                                     )
                                     Text(
-                                        text = src.domain.ifBlank { WebTools.extractDomain(src.url) },
+                                        text = "Source ${src.index} · "+src.domain.ifBlank { WebTools.extractDomain(src.url) },
                                         style = MaterialTheme.typography.labelSmall,
                                         color = ForgeTextPrimary,
                                         maxLines = 1,
@@ -384,6 +323,8 @@ fun MessageBubble(
                             }
                         }
                     }
+                }
+
                 }
 
                 // Ghost Action Strip under finished replies
@@ -402,13 +343,13 @@ fun MessageBubble(
                                 }
                                 copiedFlash = true
                             },
-                            modifier = Modifier.size(36.dp)
+                            modifier = Modifier.size(48.dp)
                         ) {
                             Icon(
                                 imageVector = if (copiedFlash) Icons.Default.Check else Icons.Default.ContentCopy,
                                 contentDescription = "Copy",
-                                tint = if (copiedFlash) ElectricAmber else ForgeTextSecondary,
-                                modifier = Modifier.size(17.dp)
+                                tint = if (copiedFlash) ForgeBlue else ForgeTextSecondary,
+                                modifier = Modifier.size(19.dp)
                             )
                         }
 
@@ -418,12 +359,12 @@ fun MessageBubble(
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     onReadAloudToggle(cleanText)
                                 },
-                                modifier = Modifier.size(36.dp)
+                                modifier = Modifier.size(48.dp)
                             ) {
                                 Icon(
                                     imageVector = if (isSpeakingThisMessage) Icons.Default.StopCircle else Icons.AutoMirrored.Filled.VolumeUp,
                                     contentDescription = if (isSpeakingThisMessage) "Stop reading" else "Read Aloud",
-                                    tint = if (isSpeakingThisMessage) ElectricAmber else ForgeTextSecondary,
+                                    tint = if (isSpeakingThisMessage) ForgeBlue else ForgeTextSecondary,
                                     modifier = Modifier.size(18.dp)
                                 )
                             }
@@ -444,11 +385,11 @@ fun MessageBubble(
                                 imageVector = Icons.Default.Share,
                                 contentDescription = "Share",
                                 tint = ForgeTextSecondary,
-                                modifier = Modifier.size(17.dp)
+                                modifier = Modifier.size(19.dp)
                             )
                         }
 
-                        if (isLastAssistantMessage && onRegenerate != null) {
+                        if (isLastAssistantMessage && message.toolLogs.isEmpty() && onRegenerate != null) {
                             IconButton(
                                 onClick = {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
@@ -465,10 +406,10 @@ fun MessageBubble(
                             }
                         }
 
-                        if (message.modelId.isNotBlank()) {
+                        message.inferenceLabel?.let { label ->
                             Spacer(Modifier.weight(1f))
                             Text(
-                                text = formatShortModelLabel(message.modelId),
+                                text = formatShortModelLabel(label.substringAfter(" · ",label)),
                                 style = MaterialTheme.typography.labelSmall,
                                 color = ForgeTextMuted,
                                 maxLines = 1,
@@ -476,6 +417,9 @@ fun MessageBubble(
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
+                    }
+                    if (message.fallbackReason.isNotBlank()) {
+                        Text(message.fallbackReason, style = MaterialTheme.typography.labelSmall, color = ForgeTextMuted)
                     }
                 }
             }
@@ -494,7 +438,6 @@ internal data class GroupedToolStep(
 internal fun formatShortModelLabel(modelId: String): String {
     val clean = modelId.trim()
     if (clean.isEmpty()) return ""
-    if (clean == "openrouter/free") return "openrouter/free"
     return clean.substringAfterLast('/').removeSuffix(":free")
 }
 
@@ -564,8 +507,9 @@ internal fun groupConsecutiveToolLogs(logs: List<ToolExecutionLog>): List<Groupe
     if (logs.isEmpty()) return emptyList()
     val grouped = mutableListOf<GroupedToolStep>()
     for (log in logs) {
-        val label = humanizeToolLabel(log.toolName, log.argumentsJson)
-        val hint = if (log.status == ToolStatus.ERROR) {
+        val label = if (log.status == ToolStatus.SUCCESS) humanizeToolLabel(log.toolName, log.argumentsJson)
+            else log.toolName.substringAfterLast(" · ").replace('_', ' ') + " · " + log.status.name.lowercase()
+        val hint = if (log.status in setOf(ToolStatus.ERROR, ToolStatus.BLOCKED, ToolStatus.CANCELLED)) {
             log.output.lineSequence().firstOrNull { it.isNotBlank() }?.take(80) ?: "Step failed"
         } else null
         val prev = grouped.lastOrNull()
@@ -591,201 +535,42 @@ internal fun groupConsecutiveToolLogs(logs: List<ToolExecutionLog>): List<Groupe
 }
 
 @Composable
-private fun ToolActivityCard(
-    toolLogs: List<ToolExecutionLog>,
-    isRunning: Boolean,
-    liveStatus: String?,
-    hasAnswerBody: Boolean,
-    hasLiveBrowserPreview: Boolean = false,
-    onOpenBrowserPreview: (() -> Unit)? = null
+internal fun ToolActivityCard(
+    toolLogs:List<ToolExecutionLog>,
+    isRunning:Boolean,
+    hasLiveBrowserPreview:Boolean=false,
+    onOpenBrowserPreview:(()->Unit)?=null,
+    onExportActivity:((String)->Unit)?=null
 ) {
-    var expanded by remember { mutableStateOf(false) }
-    LaunchedEffect(hasAnswerBody) {
-        if (hasAnswerBody) {
-            expanded = false
+    Column {
+        toolLogs.forEach { log ->
+            androidx.compose.runtime.key(log.id) { ToolExecutionCard(log, live=isRunning) }
+        }
+        if(hasLiveBrowserPreview || (!isRunning && onExportActivity!=null)) {
+            Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.End) {
+                if(hasLiveBrowserPreview && onOpenBrowserPreview!=null)
+                    TextButton(onClick=onOpenBrowserPreview) { Text("Preview") }
+                if(!isRunning && onExportActivity!=null) TextButton(onClick={
+                    onExportActivity(toolLogs.joinToString("\n\n") { "${it.toolName} [${it.status}]\n${it.argumentsJson}\n${it.output}" })
+                }) { Text("Save activity",style=MaterialTheme.typography.labelMedium) }
+            }
         }
     }
+}
 
-    val totalMs = toolLogs.sumOf { it.durationMs }
-    val durationText = formatToolDuration(totalMs)
-    val hasError = toolLogs.any { it.status == ToolStatus.ERROR }
-    val runningTool = toolLogs.lastOrNull { it.status == ToolStatus.RUNNING }
-
-    val headerText = when {
-        isRunning -> {
-            when {
-                runningTool != null -> humanizeToolLabel(runningTool.toolName, runningTool.argumentsJson) + "…"
-                !liveStatus.isNullOrBlank() && liveStatus != "Using tools..." -> liveStatus
-                else -> "Working…"
-            }
+@Composable
+internal fun ProcessingStatus(logs:List<ToolExecutionLog>,status:String?) {
+    val current=logs.lastOrNull { it.status==ToolStatus.RUNNING }
+    val label=remember(current,status) {
+        when {
+            current==null -> status?.takeIf { it.isNotBlank() } ?: "Thinking…"
+            current.toolName.startsWith("Tasks · ") && status!=null && status!="Tool execution…" -> status
+            else -> "Working · " + operationLabel(current) + "…"
         }
-        toolLogs.isNotEmpty() -> {
-            val stepCount = toolLogs.size
-            val base = "$stepCount ${if (stepCount == 1) "step" else "steps"}"
-            if (durationText.isNotEmpty()) "$base · $durationText" else base
-        }
-        else -> liveStatus ?: "Working…"
     }
-
-    val groupedSteps = remember(toolLogs) { groupConsecutiveToolLogs(toolLogs) }
-
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = Color(0xFF14171D),
-        border = BorderStroke(1.dp, Color(0xFF242934)),
-        modifier = Modifier
-            .fillMaxWidth()
-            .clickable(enabled = toolLogs.isNotEmpty()) { expanded = !expanded }
-    ) {
-        Column(
-            modifier = Modifier
-                .padding(horizontal = 12.dp, vertical = 10.dp)
-                .animateContentSize(
-                    animationSpec = spring(
-                        dampingRatio = Spring.DampingRatioNoBouncy,
-                        stiffness = Spring.StiffnessMediumLow
-                    )
-                )
-        ) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.weight(1f)
-                ) {
-                    when {
-                        isRunning -> CircularProgressIndicator(
-                            modifier = Modifier.size(14.dp),
-                            strokeWidth = 1.8.dp,
-                            color = ElectricAmber
-                        )
-                        hasError -> Icon(
-                            imageVector = Icons.Default.ErrorOutline,
-                            contentDescription = "Completed with issues",
-                            tint = ForgeError,
-                            modifier = Modifier.size(15.dp)
-                        )
-                        else -> Icon(
-                            imageVector = Icons.Default.CheckCircle,
-                            contentDescription = "Completed",
-                            tint = Color(0xFF34D399),
-                            modifier = Modifier.size(15.dp)
-                        )
-                    }
-                    Spacer(Modifier.width(8.dp))
-                    AnimatedContent(
-                        targetState = headerText,
-                        transitionSpec = { fadeIn(tween(180)).togetherWith(fadeOut(tween(120))) },
-                        label = "activity_header"
-                    ) { text ->
-                        Text(
-                            text = text,
-                            style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Medium),
-                            color = ForgeTextPrimary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    if (hasLiveBrowserPreview && onOpenBrowserPreview != null) {
-                        Icon(
-                            imageVector = Icons.Default.Visibility,
-                            contentDescription = "Live browser preview",
-                            tint = ElectricAmber,
-                            modifier = Modifier
-                                .size(16.dp)
-                                .clickable(onClick = onOpenBrowserPreview)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                    }
-                    if (toolLogs.isNotEmpty()) {
-                        Icon(
-                            imageVector = if (expanded) Icons.Default.ExpandMore else Icons.AutoMirrored.Filled.KeyboardArrowRight,
-                            contentDescription = "Toggle steps",
-                            tint = ForgeTextMuted,
-                            modifier = Modifier.size(16.dp)
-                        )
-                    }
-                }
-            }
-
-            AnimatedVisibility(visible = expanded && groupedSteps.isNotEmpty()) {
-                Column(
-                    modifier = Modifier
-                        .padding(top = 10.dp)
-                        .fillMaxWidth(),
-                    verticalArrangement = Arrangement.spacedBy(8.dp)
-                ) {
-                    groupedSteps.forEach { step ->
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                verticalAlignment = Alignment.CenterVertically,
-                                horizontalArrangement = Arrangement.SpaceBetween
-                            ) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    modifier = Modifier.weight(1f)
-                                ) {
-                                    Box(
-                                        modifier = Modifier
-                                            .size(6.dp)
-                                            .clip(CircleShape)
-                                            .background(
-                                                when (step.status) {
-                                                    ToolStatus.RUNNING -> ElectricAmber
-                                                    ToolStatus.ERROR -> ForgeError
-                                                    ToolStatus.SUCCESS -> Color(0xFF34D399)
-                                                }
-                                            )
-                                    )
-                                    Spacer(Modifier.width(8.dp))
-                                    Icon(
-                                        imageVector = Icons.Default.Build,
-                                        contentDescription = null,
-                                        tint = ForgeTextMuted,
-                                        modifier = Modifier.size(12.dp)
-                                    )
-                                    Spacer(Modifier.width(6.dp))
-                                    Text(
-                                        text = if (step.count > 1) "${step.label} ×${step.count}" else step.label,
-                                        style = MaterialTheme.typography.labelMedium,
-                                        color = ForgeTextPrimary,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis
-                                    )
-                                }
-                                val stepDur = formatToolDuration(step.totalDurationMs)
-                                if (stepDur.isNotEmpty()) {
-                                    Spacer(Modifier.width(8.dp))
-                                    Text(
-                                        text = stepDur,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = ForgeTextMuted,
-                                        maxLines = 1,
-                                        softWrap = false
-                                    )
-                                }
-                            }
-                            if (step.status == ToolStatus.ERROR && !step.errorHint.isNullOrBlank()) {
-                                Text(
-                                    text = step.errorHint,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = ForgeError.copy(alpha = 0.85f),
-                                    maxLines = 2,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.padding(start = 14.dp)
-                                )
-                            }
-                        }
-                    }
-                }
-            }
-        }
+    Row(Modifier.padding(vertical=4.dp),verticalAlignment=Alignment.CenterVertically,
+        horizontalArrangement=Arrangement.spacedBy(8.dp)) {
+        ForgeSpark(modifier=Modifier.size(16.dp))
+        Text(label,style=MaterialTheme.typography.bodySmall,color=ForgeTextPrimary,maxLines=2,overflow=TextOverflow.Ellipsis)
     }
 }

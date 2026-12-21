@@ -1,5 +1,3 @@
-import java.util.Properties
-
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -7,32 +5,11 @@ plugins {
     alias(libs.plugins.kotlin.serialization)
 }
 
-fun loadEnvOrLocalProperties(): Map<String, String> {
-    val result = mutableMapOf<String, String>()
-    listOf(
-        rootProject.file("local.properties"),
-        rootProject.file(".env")
-    ).forEach { file ->
-        if (file.exists()) {
-            file.readLines().forEach { rawLine ->
-                val line = rawLine.trim()
-                if (line.isNotEmpty() && !line.startsWith("#") && line.contains("=")) {
-                    val idx = line.indexOf('=')
-                    val key = line.substring(0, idx).trim()
-                    val value = line.substring(idx + 1).trim().removeSurrounding("\"").removeSurrounding("'")
-                    if (key.isNotEmpty()) result[key] = value
-                }
-            }
-        }
+tasks.withType<Test>().configureEach {
+    listOf("forge.bridge.url", "forge.bridge.token").forEach { key ->
+        providers.gradleProperty(key).orNull?.let { systemProperty(key, it) }
     }
-    return result
 }
-
-val envProps = loadEnvOrLocalProperties()
-val nvidiaApiKey = (envProps["NVIDIA_API_KEY"] ?: System.getenv("NVIDIA_API_KEY") ?: "")
-    .replace("\"", "\\\"")
-val nvidiaBaseUrl = (envProps["NVIDIA_BASE_URL"] ?: System.getenv("NVIDIA_BASE_URL") ?: "https://integrate.api.nvidia.com/v1")
-    .replace("\"", "\\\"")
 
 android {
     namespace = "com.forge.ai"
@@ -42,13 +19,11 @@ android {
         applicationId = "com.forge.ai"
         minSdk = 26
         targetSdk = 35
-        versionCode = 1
-        versionName = "1.0.0"
+        versionCode = 4
+        versionName = "1.3.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
-        buildConfigField("String", "NVIDIA_API_KEY", "\"$nvidiaApiKey\"")
-        buildConfigField("String", "NVIDIA_BASE_URL", "\"$nvidiaBaseUrl\"")
     }
 
     buildTypes {
@@ -74,6 +49,7 @@ android {
 
     packaging {
         jniLibs {
+            useLegacyPackaging = true
             pickFirsts += listOf("**/libc++_shared.so", "**/libfbjni.so")
         }
     }
@@ -86,6 +62,9 @@ kotlin {
 }
 
 dependencies {
+    implementation("io.github.Rosemoe.sora-editor:editor:0.23.6")
+    implementation("io.github.Rosemoe.sora-editor:language-textmate:0.23.6")
+    implementation("androidx.documentfile:documentfile:1.0.1")
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.core.splashscreen)
     implementation(libs.androidx.lifecycle.runtime.ktx)
@@ -105,6 +84,13 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.haze)
+    implementation("io.github.jan-tennert.supabase:auth-kt:3.2.6") {
+        exclude(group = "androidx.browser", module = "browser")
+    }
+    // Keep AndroidX Browser compatible with the project’s Android Gradle plugin.
+    implementation("androidx.browser:browser:1.8.0")
+    implementation("io.github.jan-tennert.supabase:postgrest-kt:3.2.6")
+    implementation("io.ktor:ktor-client-okhttp:3.3.1")
 
     implementation("com.swmansion.enriched.markdown:compose:0.3.0")
     implementation("com.swmansion.enriched.markdown:code-highlight:0.3.0")

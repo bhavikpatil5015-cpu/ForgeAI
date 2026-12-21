@@ -11,7 +11,8 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 
 class UseSkillTool(
-    private val skillManager: SkillManager
+    private val skillManager: SkillManager,
+    private val grants:Set<String> = emptySet()
 ) : AgentTool {
     override val name: String = "use_skill"
     override val description: String =
@@ -46,11 +47,13 @@ class UseSkillTool(
             }
             "load" -> {
                 val query = args["skill_id"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
-                val match = allSkills.firstOrNull {
+                val match = allSkills.singleOrNull {
                     it.id.equals(query, ignoreCase = true) || it.name.equals(query, ignoreCase = true)
-                } ?: return ToolResult("Skill '$query' not found. Call action=list to see available IDs.", isError = true)
+                } ?: return ToolResult("Skill '$query' not found or ambiguous. Call action=list to see available IDs.", isError = true)
 
-                ToolResult("Loaded Skill [${match.name}]:\n${match.body}")
+                val chain=skillManager.resolve(match.id,grants)
+                if (chain.isEmpty()) ToolResult("Skill disabled, incompatible or permission missing",true)
+                else ToolResult(SkillManager.formatForSystemPrompt(chain))
             }
             else -> ToolResult("Invalid action '$action'. Use 'list' or 'load'.", isError = true)
         }

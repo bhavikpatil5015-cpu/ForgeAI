@@ -14,8 +14,12 @@ build/
 .externalNativeBuild
 .cxx
 node_modules/
-forgeide/node_modules/
-forgeide/dist/
-forgeide/.forgeide/
 __pycache__/
 *.pyc
+
+/native/upstream/
+/native/*-build.log
+/native/*-configure.log
+/native/patchelf-install.log
+.gemini/
+forgeide/dist/

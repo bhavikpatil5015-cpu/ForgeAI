@@ -27,6 +27,16 @@ class BrowserToolRegistry(
     }
 
     fun tools(): List<AgentTool> = listOf(
+        object:AgentTool {
+            override val name="browser_tab"
+            override val description="Open or switch isolated document tabs 1 to 3. Inspect after switching."
+            override val parametersSchema=buildJsonObject {
+                put("type","object")
+                putJsonObject("properties") { putJsonObject("tab") { put("type","integer") } }
+                put("required",buildJsonArray { add(JsonPrimitive("tab")) })
+            }
+            override suspend fun execute(args:JsonObject)=ToolResult(supervisor.tab(args.getValue("tab").jsonPrimitive.intOrNull ?: 0))
+        },
         BrowserNavigateTool(),
         BrowserSearchTool(),
         BrowserSnapshotTool(),
@@ -40,13 +50,13 @@ class BrowserToolRegistry(
 
     private inner class BrowserNavigateTool : AgentTool {
         override val name = "browser_navigate"
-        override val description = "Open any public http/https URL in the live browser and return title, final URL, and load status."
+        override val description = "Open a public HTTPS document with network subresources and submissions blocked and return title, final URL, and load status."
         override val parametersSchema: JsonObject = buildJsonObject {
             put("type", "object")
             putJsonObject("properties") {
                 putJsonObject("url") {
                     put("type", "string")
-                    put("description", "Public URL starting with http:// or https://")
+                    put("description", "Public URL starting with https://")
                 }
                 putJsonObject("wait_for_idle") {
                     put("type", "boolean")
@@ -59,11 +69,11 @@ class BrowserToolRegistry(
         override suspend fun execute(args: JsonObject): ToolResult {
             val url = args["url"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty()
             val waitForIdle = args["wait_for_idle"]?.jsonPrimitive?.booleanOrNull ?: true
-            val cdp = settingsRepository.getCurrentSettings().cdpEndpointUrl
             return runCatching {
-                val out = supervisor.navigate(url, waitForIdle, cdp)
-                ToolResult("${out.summary} (errors=${out.errorCount})")
-            }.getOrElse { ToolResult("Navigation failed: ${it.message}", isError = true) }
+                val out = supervisor.navigate(url, waitForIdle)
+                ToolResult(out.summary, isError=out.errorCount>0)
+            }.getOrElse { if(it is kotlinx.coroutines.CancellationException) throw it
+                ToolResult("Navigation failed: ${it.message}", isError = true) }
         }
     }
 
@@ -103,9 +113,8 @@ class BrowserToolRegistry(
 
         override suspend fun execute(args: JsonObject): ToolResult {
             val includeShot = args["include_screenshot"]?.jsonPrimitive?.booleanOrNull ?: false
-            val cdp = settingsRepository.getCurrentSettings().cdpEndpointUrl
             return runCatching {
-                val (snap, jpeg) = supervisor.snapshot(includeShot, cdp)
+                val (snap, jpeg) = supervisor.snapshot(includeShot)
                 val formattedNodes = snap.nodes.take(40).joinToString("\n") { n ->
                     "[${n.id}] <${n.role}> \"${n.label}\"" +
                         if (n.href.isNotBlank()) " (${n.href.take(60)})" else ""
@@ -119,7 +128,8 @@ class BrowserToolRegistry(
                     appendLine("\nReadable Text:\n${snap.text}")
                 }
                 ToolResult(text.trim())
-            }.getOrElse { ToolResult("Snapshot failed: ${it.message}", isError = true) }
+            }.getOrElse { if(it is kotlinx.coroutines.CancellationException) throw it
+                ToolResult("Snapshot failed: ${it.message}", isError = true) }
         }
     }
 
@@ -143,13 +153,14 @@ class BrowserToolRegistry(
             return runCatching {
                 val out = supervisor.click(nodeId)
                 ToolResult(out.summary, isError = out.errorCount > 0)
-            }.getOrElse { ToolResult("Click failed: ${it.message}", isError = true) }
+            }.getOrElse { if(it is kotlinx.coroutines.CancellationException) throw it
+                ToolResult("Click failed: ${it.message}", isError = true) }
         }
     }
 
     private inner class BrowserTypeTool : AgentTool {
         override val name = "browser_type"
-        override val description = "Type text into an input element by numeric node_id, optionally submitting."
+        override val description = "Set a text/search field or select-one option by value in an isolated page. No submission."
         override val parametersSchema: JsonObject = buildJsonObject {
             put("type", "object")
             putJsonObject("properties") {
@@ -180,7 +191,8 @@ class BrowserToolRegistry(
             return runCatching {
                 val out = supervisor.type(nodeId, text, submit)
                 ToolResult(out.summary, isError = out.errorCount > 0)
-            }.getOrElse { ToolResult("Type failed: ${it.message}", isError = true) }
+            }.getOrElse { if(it is kotlinx.coroutines.CancellationException) throw it
+                ToolResult("Type failed: ${it.message}", isError = true) }
         }
     }
 
@@ -205,8 +217,10 @@ class BrowserToolRegistry(
             val dir = args["direction"]?.jsonPrimitive?.contentOrNull ?: "down"
             val amount = (args["amount"]?.jsonPrimitive?.intOrNull ?: 600).coerceIn(100, 3000)
             return runCatching {
-                ToolResult(supervisor.scroll(dir, amount).summary)
-            }.getOrElse { ToolResult("Scroll failed: ${it.message}", isError = true) }
+                val result=supervisor.scroll(dir,amount)
+                ToolResult(result.summary,result.errorCount>0)
+            }.getOrElse { if(it is kotlinx.coroutines.CancellationException) throw it
+                ToolResult("Scroll failed: ${it.message}", isError = true) }
         }
     }
 
@@ -226,10 +240,10 @@ class BrowserToolRegistry(
 
         override suspend fun execute(args: JsonObject): ToolResult {
             val target = args["target"]?.jsonPrimitive?.contentOrNull ?: "text"
-            val cdp = settingsRepository.getCurrentSettings().cdpEndpointUrl
             return runCatching {
-                ToolResult(supervisor.extract(target, cdp))
-            }.getOrElse { ToolResult("Extract failed: ${it.message}", isError = true) }
+                ToolResult(supervisor.extract(target))
+            }.getOrElse { if(it is kotlinx.coroutines.CancellationException) throw it
+                ToolResult("Extract failed: ${it.message}", isError = true) }
         }
     }
 

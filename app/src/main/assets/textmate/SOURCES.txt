@@ -1,0 +1,7 @@
+Sora Editor 0.23.6 example TextMate assets (Abyss, Java, Kotlin, Python, XML, HTML, JavaScript, Markdown)
+https://github.com/Rosemoe/sora-editor/tree/0.23.6/app/src/main/assets/textmate
+CSS, JSON and TypeScript configurations and grammars from Visual Studio Code (MIT)
+https://github.com/microsoft/vscode/tree/1.99.3/extensions
+TypeScript grammar from https://github.com/microsoft/vscode/tree/main/extensions/typescript-basics
+Dart syntax grammar (BSD)
+https://github.com/dart-lang/dart-syntax-highlight

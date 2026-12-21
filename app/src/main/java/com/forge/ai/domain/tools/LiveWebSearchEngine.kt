@@ -28,14 +28,16 @@ data class WebSearchHit(
 data class LiveWebResearchResult(
     val sources: List<ChatCitationSource>,
     val contextPrompt: String,
-    val statusNote: String? = null
+    val statusNote: String? = null,
+    val bodies: List<String> = emptyList()
 )
 
 class LiveWebSearchEngine(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(8, TimeUnit.SECONDS)
         .readTimeout(8, TimeUnit.SECONDS)
-        .followRedirects(true)
+        .dns(com.forge.ai.browser.PublicUrlPolicy.checkedDns)
+        .followRedirects(false)
         .build()
 ) {
     suspend fun searchAndRead(
@@ -44,34 +46,48 @@ class LiveWebSearchEngine(
         onStatus: (String) -> Unit = {}
     ): LiveWebResearchResult = withContext(Dispatchers.IO) {
         onStatus("Searching web...")
-        val hits = searchDuckDuckGo(query).ifEmpty { searchWikipedia(query) }
+        val failures=java.util.concurrent.atomic.AtomicInteger()
+        val hits = coroutineScope {
+            queries(query).map { part ->
+                async {
+                    fun attempt(fetch:()->List<WebSearchHit>) = try { fetch() }
+                        catch (_:java.io.IOException) { failures.incrementAndGet(); emptyList() }
+                    attempt { searchDuckDuckGo(part) }.ifEmpty { attempt { searchWikipedia(part) } }
+                }
+            }.awaitAll().flatMap { it.withIndex() }.sortedBy { it.index }.map { it.value }
+                .distinctBy { it.url.substringBefore('#').trimEnd('/') }
+        }
 
         if (hits.isEmpty()) {
             return@withContext LiveWebResearchResult(
                 sources = emptyList(),
                 contextPrompt = "",
-                statusNote = "Couldn't reach live web sources"
+                statusNote = if(failures.get()>0) "Network or search service unavailable. Please try again later." else "No matching public sources were found."
             )
         }
 
-        val topHits = hits.take(3)
+        val topHits = hits.sortedByDescending { com.forge.ai.domain.cortex.EvidenceVerifier.priority(it.url) }.take(3)
         onStatus("Reading ${topHits.size} source(s)...")
 
         val fetchedList = coroutineScope {
             topHits.map { hit ->
                 async {
-                    val pages = runCatching { webHelper.fetchPages(listOf(hit.url)) }.getOrDefault(emptyList())
+                    val pages = webHelper.fetchPages(listOf(hit.url))
                     hit to pages.firstOrNull()
                 }
             }.awaitAll()
         }
 
-        val paired = fetchedList.mapIndexed { idx, (hit, page) ->
+        val paired = fetchedList.filter { (hit,page) ->
+            page!=null || com.forge.ai.browser.PublicUrlPolicy.validate(hit.url)
+        }.distinctBy { (hit,page) -> page?.url ?: hit.url }.distinctBy { (hit,page) ->
+            (page?.readableText ?: hit.snippet).trim().lowercase().ifBlank { hit.url }
+        }.mapIndexed { idx, (hit, page) ->
             val citation = ChatCitationSource(
                 index = idx + 1,
                 title = page?.title?.ifBlank { hit.title } ?: hit.title,
-                url = hit.url,
-                domain = hit.domain,
+                url = page?.url ?: hit.url,
+                domain = page?.let { extractDomain(it.url) } ?: hit.domain,
                 snippet = hit.snippet
             )
             val bodyText = page?.readableText?.ifBlank { hit.snippet } ?: hit.snippet
@@ -80,7 +96,7 @@ class LiveWebSearchEngine(
 
         LiveWebResearchResult(
             sources = paired.map { it.first },
-            contextPrompt = buildCitationContext(paired)
+            contextPrompt = buildCitationContext(paired), bodies = paired.map { it.second }
         )
     }
 
@@ -93,13 +109,11 @@ class LiveWebSearchEngine(
             .get()
             .build()
 
-        return runCatching {
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use emptyList()
+        return httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw java.io.IOException("Search service unavailable")
                 val html = resp.body?.string().orEmpty()
                 parseDuckDuckGoHtml(html, maxResults = 5)
             }
-        }.getOrDefault(emptyList())
     }
 
     private fun searchWikipedia(query: String): List<WebSearchHit> {
@@ -111,16 +125,21 @@ class LiveWebSearchEngine(
             .get()
             .build()
 
-        return runCatching {
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use emptyList()
+        return httpClient.newCall(req).execute().use { resp ->
+                if (!resp.isSuccessful) throw java.io.IOException("Search service unavailable")
                 val raw = resp.body?.string().orEmpty()
                 parseWikipediaJson(raw)
             }
-        }.getOrDefault(emptyList())
     }
 
     companion object {
+        internal fun queries(raw: String): List<String> {
+            val q = raw.trim().take(420)
+            val parts = q.removePrefix("Compare ").split(Regex("""(?i)\s+(?:vs\.?|versus|compared with)\s+|[;\n]+"""))
+                .map { it.trim() }.filter { it.length in 4..180 }.distinct()
+            return if (parts.size<2) listOf(q) else (listOf(q)+parts).distinct().take(3)
+        }
+
         private val json = Json { ignoreUnknownKeys = true }
         private val DDG_LINK_REGEX = Regex(
             "<a[^>]*class=\"[^\"]*result__a[^\"]*\"[^>]*href=\"([^\"]+)\"[^>]*>([\\s\\S]*?)</a>",

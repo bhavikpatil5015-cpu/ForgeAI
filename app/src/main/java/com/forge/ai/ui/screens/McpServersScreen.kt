@@ -57,7 +57,7 @@ import com.forge.ai.domain.model.McpApprovalMode
 import com.forge.ai.domain.model.McpServerConfig
 import com.forge.ai.domain.model.McpServerRuntimeStatus
 import com.forge.ai.ui.components.ForgeCompactSwitch
-import com.forge.ai.ui.theme.ElectricAmber
+import com.forge.ai.ui.theme.ForgeBlue
 import com.forge.ai.ui.theme.ForgeBackground
 import com.forge.ai.ui.theme.ForgeError
 import com.forge.ai.ui.theme.ForgeHairline
@@ -77,6 +77,7 @@ fun McpServersScreen(
     onToggleServer: (id: String, enabled: Boolean) -> Unit,
     onToggleApproval: (id: String) -> Unit,
     onUpdateToken: (id: String, token: String) -> Unit,
+    onOAuth:(McpServerConfig,String)->Unit,
     onRefreshTools: (id: String) -> Unit,
     onAddCustomServer: (name: String, url: String, token: String) -> Unit,
     onDeleteCustomServer: (id: String) -> Unit
@@ -108,7 +109,7 @@ fun McpServersScreen(
                     onClick = { showAddDialog = true },
                     modifier = Modifier.size(44.dp)
                 ) {
-                    Icon(Icons.Default.Add, contentDescription = "Add Custom Server", tint = ElectricAmber)
+                    Icon(Icons.Default.Add, contentDescription = "Add Custom Server", tint = ForgeBlue)
                 }
             }
         )
@@ -134,7 +135,7 @@ fun McpServersScreen(
                     !server.enabled -> ForgeTextMuted
                     status?.connected == true -> ConnectedGreen
                     status?.lastError != null -> ForgeError
-                    else -> ElectricAmber
+                    else -> ForgeBlue
                 }
                 val statusLabel = when {
                     !server.enabled -> "Disabled"
@@ -212,8 +213,8 @@ fun McpServersScreen(
                             val isAsk = server.approvalMode == McpApprovalMode.ASK_BEFORE_RUNNING
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = if (isAsk) ElectricAmber.copy(alpha = 0.14f) else ForgeBackground,
-                                border = BorderStroke(0.5.dp, if (isAsk) ElectricAmber.copy(alpha = 0.5f) else ForgeHairline),
+                                color = if (isAsk) ForgeBlue.copy(alpha = 0.14f) else ForgeBackground,
+                                border = BorderStroke(0.5.dp, if (isAsk) ForgeBlue.copy(alpha = 0.5f) else ForgeHairline),
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable {
@@ -224,7 +225,7 @@ fun McpServersScreen(
                                 Text(
                                     text = if (isAsk) "Approval: Ask" else "Approval: Auto",
                                     style = MaterialTheme.typography.labelSmall,
-                                    color = if (isAsk) ElectricAmber else ForgeTextSecondary,
+                                    color = if (isAsk) ForgeBlue else ForgeTextSecondary,
                                     maxLines = 1,
                                     softWrap = false,
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
@@ -246,7 +247,7 @@ fun McpServersScreen(
                                     Text(
                                         text = if (server.encryptedToken.isNotBlank()) "Token Saved" else "Add Token",
                                         style = MaterialTheme.typography.labelSmall,
-                                        color = if (server.encryptedToken.isNotBlank()) ConnectedGreen else ElectricAmber,
+                                        color = if (server.encryptedToken.isNotBlank()) ConnectedGreen else ForgeBlue,
                                         maxLines = 1,
                                         softWrap = false,
                                         modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp)
@@ -271,9 +272,9 @@ fun McpServersScreen(
                                     modifier = Modifier.padding(horizontal = 9.dp, vertical = 5.dp),
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
-                                    Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = ElectricAmber, modifier = Modifier.size(13.dp))
+                                    Icon(Icons.Default.Refresh, contentDescription = "Refresh", tint = ForgeBlue, modifier = Modifier.size(13.dp))
                                     Spacer(Modifier.width(4.dp))
-                                    Text("Test Tools", style = MaterialTheme.typography.labelSmall, color = ElectricAmber, maxLines = 1, softWrap = false)
+                                    Text("Test Tools", style = MaterialTheme.typography.labelSmall, color = ForgeBlue, maxLines = 1, softWrap = false)
                                 }
                             }
 
@@ -316,7 +317,7 @@ fun McpServersScreen(
                     }
                     showAddDialog = false
                 }) {
-                    Text("Add", color = ElectricAmber)
+                    Text("Add", color = ForgeBlue)
                 }
             },
             dismissButton = {
@@ -328,19 +329,31 @@ fun McpServersScreen(
     }
 
     editingTokenServer?.let { srv ->
+        var client by remember(srv.id) { mutableStateOf(srv.publicClient) }
         AlertDialog(
             onDismissRequest = { editingTokenServer = null },
             containerColor = ForgeSurface,
             title = { Text("${srv.name} Token", color = ForgeTextPrimary) },
             text = {
-                McpDialogField("Bearer Token (Encrypted with Keystore)", tokenBuffer, { tokenBuffer = it }, "Paste token...", isSecret = true)
+                Column(verticalArrangement=Arrangement.spacedBy(8.dp)) {
+                    McpDialogField("Bearer token · Keystore",tokenBuffer,{tokenBuffer=it},"Paste token...",isSecret=true)
+                    if (srv.enabled) {
+                        McpDialogField("OAuth public client ID",client,{client=it},"Registered client ID")
+                        Text("Callback com.forge.ai:/mcp/oauth",color=ForgeTextSecondary)
+                        TextButton(enabled=client.isNotBlank(),onClick={
+                            onOAuth(srv,client.trim())
+                            editingTokenServer=null
+                            tokenBuffer=""
+                        }) { Text("Connect with OAuth",color=ForgeBlue) }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
                     onUpdateToken(srv.id, tokenBuffer)
                     editingTokenServer = null
                 }) {
-                    Text("Save", color = ElectricAmber)
+                    Text("Save", color = ForgeBlue)
                 }
             },
             dismissButton = {
@@ -377,7 +390,7 @@ private fun McpDialogField(
                     value = value,
                     onValueChange = onValueChange,
                     textStyle = MaterialTheme.typography.bodySmall.copy(color = ForgeTextPrimary),
-                    cursorBrush = SolidColor(ElectricAmber),
+                    cursorBrush = SolidColor(ForgeBlue),
                     visualTransformation = if (isSecret) PasswordVisualTransformation() else androidx.compose.ui.text.input.VisualTransformation.None,
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()

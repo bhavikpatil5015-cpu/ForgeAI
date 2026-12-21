@@ -1,6 +1,7 @@
 package com.forge.ai.domain.model
 
-import java.util.concurrent.TimeUnit
+import java.time.Instant
+import java.time.ZoneId
 
 data class GroupedChatHistory(
     val pinned: List<ChatSession> = emptyList(),
@@ -17,9 +18,13 @@ data class GroupedChatHistory(
 object ChatHistoryHelper {
 
     fun generateShortTitle(firstPrompt: String, maxLength: Int = 40): String {
-        val clean = firstPrompt.replace(Regex("\\s+"), " ").trim()
+        val clean = firstPrompt.lineSequence().firstOrNull { it.isNotBlank() }.orEmpty()
+            .replace(Regex("^\\s*(?:#{1,6}|[-*])\\s+"), "")
+            .replace(Regex("\\s+"), " ").trim()
         if (clean.isEmpty()) return "New Forge Chat"
-        return if (clean.length <= maxLength) clean else clean.take(maxLength - 1).trimEnd() + "…"
+        return if (clean.length <= maxLength) clean else clean.take(maxLength - 1).let { prefix ->
+            prefix.substringBeforeLast(' ', prefix).takeIf { it.length >= maxLength / 2 } ?: prefix
+        }.trimEnd() + "…"
     }
 
     fun filterAndGroupSessions(
@@ -40,8 +45,8 @@ object ChatHistoryHelper {
         val pinned = filtered.filter { it.isPinned }
         val unpinned = filtered.filterNot { it.isPinned }
 
-        val dayMs = TimeUnit.DAYS.toMillis(1)
-        val weekMs = TimeUnit.DAYS.toMillis(7)
+        val zone = ZoneId.systemDefault()
+        val todayDate = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
 
         val today = mutableListOf<ChatSession>()
         val yesterday = mutableListOf<ChatSession>()
@@ -49,11 +54,12 @@ object ChatHistoryHelper {
         val older = mutableListOf<ChatSession>()
 
         for (session in unpinned) {
-            val age = (nowMs - session.updatedAtMs).coerceAtLeast(0L)
+            val date = Instant.ofEpochMilli(session.updatedAtMs).atZone(zone).toLocalDate()
+            val age = java.time.temporal.ChronoUnit.DAYS.between(date, todayDate)
             when {
-                age < dayMs -> today.add(session)
-                age < 2 * dayMs -> yesterday.add(session)
-                age < weekMs -> previous7Days.add(session)
+                age <= 0 -> today.add(session)
+                age == 1L -> yesterday.add(session)
+                age < 7 -> previous7Days.add(session)
                 else -> older.add(session)
             }
         }

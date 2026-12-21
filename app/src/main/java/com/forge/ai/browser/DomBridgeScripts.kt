@@ -37,6 +37,7 @@ object DomBridgeScripts {
     val SNAPSHOT_SCRIPT: String = """
         (function() {
           let nextId = 1;
+          document.querySelectorAll('[data-forge-id]').forEach(el=>el.removeAttribute('data-forge-id'));
           const nodes = [];
           const seen = new Set();
 
@@ -52,6 +53,8 @@ object DomBridgeScripts {
             if (!root) return;
             const candidates = root.querySelectorAll('a,button,input,textarea,select,[role="button"],[role="link"],[role="menuitem"],[onclick]');
             for (const el of candidates) {
+              if (nodes.length>=60) return;
+              if (el.disabled || el.getAttribute("aria-disabled")==="true" || el.closest('[inert],[aria-hidden="true"]')) continue;
               if (seen.has(el) || !isVisible(el)) continue;
               seen.add(el);
               const id = nextId++;
@@ -59,11 +62,13 @@ object DomBridgeScripts {
               const r = el.getBoundingClientRect();
               const role = el.getAttribute('role') || el.tagName.toLowerCase();
               const label = (
-                el.innerText ||
                 el.getAttribute('aria-label') ||
+                (el.getAttribute('aria-labelledby')||'').split(' ').map(k=>el.ownerDocument.getElementById(k)?.innerText||'').join(' ').trim() ||
+                el.labels?.[0]?.innerText ||
+                el.innerText ||
                 el.getAttribute('placeholder') ||
                 el.getAttribute('title') ||
-                el.value ||
+                el.getAttribute('alt') ||
                 ''
               ).replace(/\s+/g, ' ').trim().slice(0, 80);
               const href = el.getAttribute('href') || '';
@@ -126,7 +131,7 @@ object DomBridgeScripts {
             return null;
           }
           const el = findById(document);
-          if (!el) return JSON.stringify({ ok: false, error: 'Node $nodeId not found' });
+          if (!el || !el.isConnected || el.matches(':disabled,[aria-disabled=true]') || !el.getClientRects().length) return JSON.stringify({ ok: false, error: 'Node $nodeId not found' });
           const label = (el.innerText || el.getAttribute('aria-label') || el.value || '').trim();
           const type = (el.getAttribute('type') || '').toLowerCase();
           el.scrollIntoView({ behavior: 'instant', block: 'center' });
@@ -137,48 +142,41 @@ object DomBridgeScripts {
     """.trimIndent()
 
     fun typeScript(nodeId: Int, text: String, submit: Boolean): String {
-        val escaped = text
-            .replace("\\", "\\\\")
-            .replace("'", "\\'")
-            .replace("\n", "\\n")
+        val literal = kotlinx.serialization.json.JsonPrimitive(text).toString()
         return """
             (function() {
               const el = document.querySelector('[data-forge-id="$nodeId"]');
-              if (!el) return JSON.stringify({ ok: false, error: 'Node $nodeId not found' });
-              el.scrollIntoView({ behavior: 'instant', block: 'center' });
-              el.focus();
-              const proto = Object.getOwnPropertyDescriptor(window.HTMLInputElement.prototype, 'value')
-                || Object.getOwnPropertyDescriptor(window.HTMLTextAreaElement.prototype, 'value');
-              if (proto && proto.set) {
-                proto.set.call(el, '$escaped');
-              } else {
-                el.value = '$escaped';
-              }
-              el.dispatchEvent(new Event('input', { bubbles: true }));
-              el.dispatchEvent(new Event('change', { bubbles: true }));
-              if (${if (submit) "true" else "false"}) {
-                const form = el.closest('form');
-                if (form) form.submit();
-                else el.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', keyCode: 13, bubbles: true }));
-              }
-              return JSON.stringify({ ok: true });
+              if (!el || el.disabled || el.readOnly || $submit || !['text','search','textarea','select-one'].includes(el.type))
+                return JSON.stringify({ok:false,error:'Unsupported field or submission'});
+              const value = $literal;
+              const setter = Object.getOwnPropertyDescriptor(Object.getPrototypeOf(el),'value')?.set;
+              if (!setter) return JSON.stringify({ok:false,error:'No value setter'});
+              setter.call(el,value);
+              el.dispatchEvent(new Event('input',{bubbles:true}));
+              el.dispatchEvent(new Event('change',{bubbles:true}));
+              return JSON.stringify({ok:el.isConnected && el.value===value,error:'Value did not persist'});
             })();
         """.trimIndent()
     }
+
+    internal fun recover(old:DomNode, fresh:List<DomNode>):DomNode? =
+        fresh.singleOrNull { it.role==old.role && it.inputType==old.inputType &&
+            it.label==old.label && it.href==old.href && (old.label.isNotBlank() || old.href.isNotBlank()) }
 
     fun scrollScript(direction: String, amount: Int): String {
         val delta = if (direction.equals("up", ignoreCase = true)) -amount else amount
         return """
             (function() {
-              window.scrollBy({ top: $delta, left: 0, behavior: 'smooth' });
-              return JSON.stringify({ ok: true, scrollY: window.scrollY, maxScroll: document.documentElement.scrollHeight });
+              const before = window.scrollY;
+              window.scrollBy(0,$delta);
+              return JSON.stringify({ ok: window.scrollY!==before, scrollY: window.scrollY, maxScroll: document.documentElement.scrollHeight });
             })();
         """.trimIndent()
     }
 
     fun extractScript(target: String): String = """
         (function() {
-          const target = '${target.lowercase()}';
+          const target = ${kotlinx.serialization.json.JsonPrimitive(target.lowercase())};
           if (target === 'links') {
             const links = [];
             for (const a of document.querySelectorAll('a[href]')) {

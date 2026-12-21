@@ -20,7 +20,9 @@ enum class MessageRole {
 enum class ToolStatus {
     RUNNING,
     SUCCESS,
-    ERROR
+    ERROR,
+    BLOCKED,
+    CANCELLED
 }
 
 @Serializable
@@ -54,8 +56,21 @@ data class ChatMessage(
     val imageDataUris: List<String> = emptyList(),
     val isStreaming: Boolean = false,
     val isError: Boolean = false,
-    val timestampMs: Long = System.currentTimeMillis()
-)
+    val timestampMs: Long = System.currentTimeMillis(),
+    val inferenceProvider: String = "",
+    val fallbackReason: String = "",
+    val taskOnly:Boolean=false,
+    val taskId:String="",
+    val artifact:String="",
+    val artifactName:String="",
+    val cloudEligible: Boolean = false,
+    val restoredFromCloud: Boolean = false
+) {
+    val inferenceLabel: String?
+        get() = inferenceProvider.takeIf { it.isNotBlank() }?.let {
+            "$it · ${modelId.ifBlank { "Model not reported" }}"
+        }
+}
 
 @Serializable
 data class ChatSession(
@@ -64,5 +79,30 @@ data class ChatSession(
     val mode: ForgeMode = ForgeMode.ASSISTANT,
     val messages: List<ChatMessage> = emptyList(),
     val isPinned: Boolean = false,
-    val updatedAtMs: Long = System.currentTimeMillis()
+    val developmentState: String = "idle",
+    val updatedAtMs: Long = System.currentTimeMillis(),
+    val experiences: List<com.forge.ai.domain.cortex.Experience> = emptyList(),
+    val cloudOwner: String? = null,
+    val hiddenFromHistory: Boolean = false,
+    val pendingCloudTitle: String? = null
 )
+
+fun ChatSession.recoverInterrupted(): ChatSession {
+    if (developmentState != "running" && messages.none { it.isStreaming }) return this
+    return copy(
+        developmentState = if (developmentState == "running") "paused" else developmentState,
+        messages = messages.map { message ->
+            if (!message.isStreaming) message else message.copy(
+                isStreaming = false,
+                isError = true,
+                content = if (message.content.isBlank()) "Response interrupted." else message.content + "\n\nResponse interrupted.",
+                toolLogs = message.toolLogs.map { log ->
+                    if (log.status == ToolStatus.RUNNING) log.copy(
+                        status = ToolStatus.CANCELLED,
+                        output = "Interrupted before the outcome was confirmed."
+                    ) else log
+                }
+            )
+        }
+    )
+}

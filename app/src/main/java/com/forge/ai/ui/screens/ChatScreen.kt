@@ -13,11 +13,9 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -32,9 +30,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -43,7 +43,6 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
@@ -59,6 +58,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Menu
+import androidx.compose.animation.animateContentSize
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ArrowUpward
 import androidx.compose.material.icons.filled.AutoAwesome
@@ -78,6 +79,7 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.FilledIconButton
 import androidx.compose.material3.Icon
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.IconButtonDefaults
 import androidx.compose.material3.MaterialTheme
@@ -91,6 +93,9 @@ import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.lifecycle.compose.LifecycleEventEffect
+import androidx.lifecycle.Lifecycle
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
@@ -99,10 +104,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
@@ -128,12 +137,13 @@ import com.forge.ai.platform.PermissionRationaleSheet
 import com.forge.ai.platform.PermissionRationaleState
 import com.forge.ai.domain.tools.WebPageSource
 import com.forge.ai.ui.components.AttachmentSheet
-import com.forge.ai.ui.components.ForgeAmberSpark
+import com.forge.ai.ui.components.ForgeSpark
 import com.forge.ai.ui.components.LiveVoiceWaveform
 import com.forge.ai.ui.components.MessageBubble
+import com.forge.ai.ui.components.formatShortModelLabel
 import com.forge.ai.ui.components.SafeInAppBrowserDialog
 import com.forge.ai.ui.state.ChatUiState
-import com.forge.ai.ui.theme.ElectricAmber
+import com.forge.ai.ui.theme.ForgeBlue
 import com.forge.ai.ui.theme.ForgeBackground
 import com.forge.ai.ui.theme.ForgeError
 import com.forge.ai.ui.theme.ForgeHairline
@@ -144,8 +154,18 @@ import com.forge.ai.ui.theme.ForgeTextMuted
 import com.forge.ai.ui.theme.ForgeTextPrimary
 import com.forge.ai.ui.theme.ForgeTextSecondary
 import com.forge.ai.ui.theme.ForgeWarning
-import dev.chrisbanes.haze.HazeState
-import dev.chrisbanes.haze.haze
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import com.forge.ai.ui.components.forgePress
+import com.forge.ai.ui.theme.ForgeAppearance
+import com.forge.ai.ui.theme.ForgeStar
+import com.forge.ai.ui.theme.ForgeHorizon
+import com.forge.ai.ui.theme.forgeBackdrop
+import com.forge.ai.ui.theme.forgeGlass
+import androidx.compose.foundation.layout.heightIn
+import com.forge.ai.ui.components.ForgeRoundAction
+import com.forge.ai.ui.components.ForgeDropdownMenu
+import androidx.compose.foundation.border
 import kotlinx.coroutines.launch
 import java.util.Locale
 
@@ -154,26 +174,39 @@ import java.util.Locale
 fun ChatScreen(
     uiState: ChatUiState,
     settings: ForgeSettings,
+    kadoConnected: Boolean = false,
+    onSetMode: (ForgeMode) -> Unit = {},
     isOnline: Boolean = true,
     activeWebView: WebView? = null,
     pendingConfirmation: BrowserConfirmationRequest? = null,
     onResolveConfirmation: (Boolean) -> Unit = {},
     pendingMcpApproval: McpPendingApproval? = null,
-    onResolveMcpApproval: (Boolean) -> Unit = {},
+    onResolveMcpApproval: (String, Boolean) -> Unit = { _, _ -> },
+    onChooseCortex: (String) -> Unit = {},
+    onRenameChat: () -> Unit = {},
+    onPinChat: () -> Unit = {},
+    onCycleTools:()->Unit={},
     onToggleWebAccess: () -> Unit = {},
     onRememberMessage: (String) -> Unit = {},
     onOpenDrawer: () -> Unit,
+    onSearchChats: () -> Unit = onOpenDrawer,
     onOpenSettings: () -> Unit,
     onConfigureApiKey: () -> Unit,
     onNewChat: () -> Unit,
-    onAttachFile: (filename: String, content: String) -> Unit,
-    onSendMessage: (String, List<String>) -> Unit,
+    onSendMessage: (String, List<String>, List<java.io.File>) -> Unit,
     onToggleLiveVoiceMode: (Boolean) -> Unit = {},
     onRegenerate: () -> Unit,
-    onStopGeneration: () -> Unit
+    onStopGeneration: () -> Unit,
+    onPauseDevelopment: () -> Unit = {},
+    onResumeDevelopment: () -> Unit = {}
 ) {
-    var inputText by rememberSaveable { mutableStateOf("") }
-    val attachments = remember { mutableStateListOf<AttachmentItem>() }
+    var inputText by rememberSaveable(uiState.currentSession.id) { mutableStateOf("") }
+    val composerFocus = remember { FocusRequester() }
+    fun startPrompt(prompt: String) {
+        inputText = prompt
+        composerFocus.requestFocus()
+    }
+    val attachments = remember(uiState.currentSession.id,uiState.isAgentMode) { mutableStateListOf<AttachmentItem>() }
     var showAttachSheet by remember { mutableStateOf(false) }
     var showBrowserPreview by remember { mutableStateOf(false) }
     var inspectWebSource by remember { mutableStateOf<WebPageSource?>(null) }
@@ -183,17 +216,36 @@ fun ChatScreen(
     var lastAutoSpokenId by remember { mutableStateOf<String?>(null) }
     var rationaleState by remember { mutableStateOf<PermissionRationaleState?>(null) }
     var pendingCameraUri by remember { mutableStateOf<Uri?>(null) }
-    var pendingLocationPrompt by remember { mutableStateOf<String?>(null) }
-    var pendingLocationImages by remember { mutableStateOf<List<String>>(emptyList()) }
+    var pendingLocationPrompt by remember(uiState.currentSession.id) { mutableStateOf<String?>(null) }
+    var pendingLocationImages by remember(uiState.currentSession.id) { mutableStateOf<List<String>>(emptyList()) }
+    var pendingActivityExport by remember { mutableStateOf("") }
 
-    val listState = rememberLazyListState()
+    val listState = androidx.compose.runtime.key(uiState.currentSession.id) { rememberLazyListState() }
     val snackbarHostState = remember { SnackbarHostState() }
-    val hazeState = remember { HazeState() }
+    var conversationMenu by remember { mutableStateOf(false) }
+    var modelMenu by remember { mutableStateOf(false) }
+
+    var cortexMenu by remember { mutableStateOf(false) }
+    var capabilityMenu by remember { mutableStateOf(false) }
     val haptics = LocalHapticFeedback.current
     val context = LocalContext.current
     val activity = context as? Activity
     val scope = rememberCoroutineScope()
+    val activityExporter = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("text/plain")) { uri ->
+        val content = pendingActivityExport
+        pendingActivityExport = ""
+        if (uri != null) scope.launch {
+            try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    check(content.isNotEmpty())
+                    checkNotNull(context.contentResolver.openOutputStream(uri, "wt")).bufferedWriter().use { it.write(content) }
+                }
+            } catch (cancel: kotlinx.coroutines.CancellationException) { throw cancel }
+            catch (_: Exception) { snackbarHostState.showSnackbar("Could not export activity") }
+        }
+    }
     val messages = uiState.currentSession.messages
+    val latestResponse = messages.lastOrNull { it.role == MessageRole.ASSISTANT }
     val mode = uiState.currentSession.mode
     val isHome = messages.isEmpty()
     val liveVoiceActive by rememberUpdatedState(settings.liveVoiceMode)
@@ -237,7 +289,7 @@ fun ChatScreen(
     }
 
     val dispatchPromptRef = remember { mutableStateOf<(String) -> Unit>({}) }
-    val speechRecognizer = remember {
+    val speechRecognizer = remember(uiState.currentSession.id) {
         ForgeSpeechRecognizer(
             context = context,
             onPartialResult = { partial ->
@@ -260,12 +312,16 @@ fun ChatScreen(
             onListeningChanged = { listening -> isListeningVoice = listening }
         )
     }
-    DisposableEffect(Unit) {
+    DisposableEffect(speechRecognizer) {
         onDispose { speechRecognizer.stopListening() }
+    }
+    val lifecycle = androidx.lifecycle.compose.LocalLifecycleOwner.current.lifecycle
+    LifecycleEventEffect(Lifecycle.Event.ON_STOP) {
+        speechRecognizer.stopListening()
     }
 
     LaunchedEffect(autoResumeListenTrigger) {
-        if (autoResumeListenTrigger > 0 && settings.liveVoiceMode && !uiState.isGenerating &&
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && autoResumeListenTrigger > 0 && settings.liveVoiceMode && !uiState.isGenerating &&
             PermissionHelper.isGranted(context, ForgePermissionType.MICROPHONE)
         ) {
             speechRecognizer.startListening()
@@ -316,13 +372,10 @@ fun ChatScreen(
             scope.launch {
                 uris.take(4).forEach { uri ->
                     val item = AttachmentHelper.readAttachment(context, uri)
-                    val copied = AttachmentHelper.copyToWorkspaceUploads(context, uri, item.name)
-                    if (!item.textSnippet.isNullOrBlank()) {
-                        onAttachFile(item.name, item.textSnippet)
-                    }
-                    attachments.add(
-                        if (copied != null) item.copy(workspaceRelPath = "uploads/${copied.name}") else item
-                    )
+                    val copied = AttachmentHelper.copyToWorkspaceUploads(context, uri, item.name,uiState.isAgentMode)
+                    if(copied==null) snackbarHostState.showSnackbar("Could not import file (25 MB limit)")
+                    else attachments.add(if(uiState.isAgentMode) item.copy(taskFile=copied,textSnippet=null,imageDataUri=null)
+                        else item.copy(workspaceRelPath="uploads/"+copied.parentFile!!.name+"/"+copied.name))
                 }
             }
         }
@@ -362,26 +415,37 @@ fun ChatScreen(
         pendingLocationImages = emptyList()
         if (results.values.any { it }) {
             if (!pending.isNullOrBlank() || pendingImgs.isNotEmpty()) {
-                onSendMessage(pending.orEmpty(), pendingImgs)
+                onSendMessage(pending.orEmpty(), pendingImgs, emptyList())
             }
         } else {
             val permanent = !PermissionHelper.shouldShowRationale(activity, ForgePermissionType.LOCATION)
             rationaleState = PermissionRationaleState(ForgePermissionType.LOCATION, permanent)
             if (!pending.isNullOrBlank() || pendingImgs.isNotEmpty()) {
-                onSendMessage(pending.orEmpty(), pendingImgs)
+                onSendMessage(pending.orEmpty(), pendingImgs, emptyList())
             }
         }
     }
 
     fun dispatchPrompt(raw: String) {
         val trimmed = raw.trim()
-        if (trimmed.isEmpty() && attachments.isEmpty()) return
+        if (isGeneratingLatest || pendingLocationPrompt != null || (trimmed.isEmpty() && attachments.isEmpty())) return
 
         if (speakingMessageId != null) {
             tts.stop()
             speakingMessageId = null
         }
 
+        val staged=attachments.mapNotNull { it.taskFile }
+        if(uiState.isAgentMode && (staged.isNotEmpty() || com.forge.ai.domain.runtime.TaskCommands.requested(trimmed))) {
+            if(staged.size!=attachments.size || staged.size>4) {
+                scope.launch { snackbarHostState.showSnackbar("Send up to four project documents separately from images.") }
+                return
+            }
+            onSendMessage(raw.trimStart(),emptyList(),staged)
+            attachments.clear()
+            inputText=""
+            return
+        }
         val imageUris = attachments.mapNotNull { it.imageDataUri }
         val nonImageAttachments = attachments.filter { it.imageDataUri == null }
         val payload = buildString {
@@ -407,116 +471,56 @@ fun ChatScreen(
             locationPermLauncher.launch(ForgePermissionType.LOCATION.permissions)
             return
         }
-        onSendMessage(payload, imageUris)
+        onSendMessage(payload, imageUris,emptyList())
     }
     dispatchPromptRef.value = ::dispatchPrompt
 
-    val isNearBottom by remember {
+    // A single tall reply can span several screens. Track distance, not just item indices.
+    var headerPixels by remember { androidx.compose.runtime.mutableIntStateOf(0) }
+    val headerPadding = with(LocalDensity.current) { maxOf(72.dp, headerPixels.toDp() + 8.dp) }
+    val threshold=with(LocalDensity.current) { 64.dp.roundToPx() }
+    var follow by rememberSaveable(uiState.currentSession.id) { mutableStateOf(true) }
+    val lastIndex=messages.lastIndex
+    val near by remember(listState,threshold) {
         derivedStateOf {
-            !listState.canScrollForward ||
-                (listState.layoutInfo.visibleItemsInfo.lastOrNull()?.index ?: 0) >= (messages.lastIndex - 1).coerceAtLeast(0)
+            val layout=listState.layoutInfo
+            val tail=layout.visibleItemsInfo.lastOrNull()
+            !listState.canScrollForward || (tail!=null && nearTail(tail.index,layout.totalItemsCount,
+                tail.offset+tail.size-layout.viewportEndOffset,threshold))
         }
     }
-
-    LaunchedEffect(messages.size, messages.lastOrNull()?.content?.length) {
-        if (messages.isNotEmpty() && isNearBottom && !listState.isScrollInProgress) {
-            listState.scrollToItem(messages.lastIndex)
+    LaunchedEffect(listState,uiState.currentSession.id) {
+        snapshotFlow { listState.isScrollInProgress to near }.collect { (scrolling,close) ->
+            if(scrolling) follow=close
         }
     }
-
-    // Subtle breathing top-edge ambient amber haze (respects reduced motion)
-    val reducedMotion = remember { ForgeMotion.isReducedMotion(context) }
-    val ambientAlpha = if (reducedMotion) 0.07f else {
-        rememberInfiniteTransition(label = "top_haze").animateFloat(
-            initialValue = 0.05f,
-            targetValue = 0.08f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(2600, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse
-            ),
-            label = "haze_alpha"
-        ).value
+    LaunchedEffect(uiState.currentSession.id,lastIndex,uiState.isGenerating) {
+        if(lastIndex>=0 && follow && !listState.isScrollInProgress) listState.requestScrollToItem(lastIndex+1)
+    }
+    LaunchedEffect(uiState.currentSession.id,uiState.isGenerating) {
+        if(!uiState.isGenerating) return@LaunchedEffect
+        snapshotFlow {
+            val layout=listState.layoutInfo
+            val tail=layout.visibleItemsInfo.lastOrNull()
+            if(!follow || listState.isScrollInProgress || tail==null) 0
+            else if(tail.index<layout.totalItemsCount-1) layout.totalItemsCount-1 else 0
+        }.collect { end ->
+            if(end>0 && follow && !listState.isScrollInProgress) listState.requestScrollToItem(end)
+        }
     }
 
     Box(
         modifier = Modifier
             .fillMaxSize()
-            .background(ForgeBackground)
+            .forgeBackdrop()
             .navigationBarsPadding()
             .imePadding()
     ) {
-        // Top-edge ambient amber haze (~220dp, max 8%)
-        Box(
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(220.dp)
-                .background(
-                    Brush.verticalGradient(
-                        colors = listOf(
-                            ElectricAmber.copy(alpha = ambientAlpha),
-                            ElectricAmber.copy(alpha = 0.02f),
-                            Color.Transparent
-                        )
-                    )
-                )
-        )
-
-        Column(modifier = Modifier.fillMaxSize()) {
-            // Minimal Gesture-First Top Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 10.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                IconButton(
-                    onClick = onOpenDrawer,
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.DragHandle,
-                        contentDescription = "Open Menu",
-                        tint = ForgeTextPrimary,
-                        modifier = Modifier.size(22.dp)
-                    )
-                }
-
-                Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(7.dp)
-                ) {
-                    Box(
-                        modifier = Modifier
-                            .size(7.dp)
-                            .clip(CircleShape)
-                            .background(ElectricAmber)
-                    )
-                    Text(
-                        text = "Forge AI",
-                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
-                        color = ForgeTextPrimary,
-                        maxLines = 1,
-                        softWrap = false
-                    )
-                }
-
-                IconButton(
-                    onClick = {
-                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                        onNewChat()
-                    },
-                    modifier = Modifier.size(44.dp)
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.EditNote,
-                        contentDescription = "New Chat",
-                        tint = ForgeTextPrimary,
-                        modifier = Modifier.size(21.dp)
-                    )
-                }
+        Column(modifier = Modifier.align(Alignment.TopCenter).widthIn(max = 920.dp).fillMaxSize()) {
+            uiState.storageError?.let { error ->
+                Text(error, color = ForgeError, style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 6.dp))
             }
-
             AnimatedVisibility(visible = !isOnline) {
                 Box(
                     modifier = Modifier
@@ -541,85 +545,58 @@ fun ChatScreen(
                 }
             }
 
-            if (settings.apiKey.isBlank() && settings.agentBackendUrl.isBlank()) {
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 20.dp, vertical = 6.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        modifier = Modifier.weight(1f)
-                    ) {
-                        Icon(
-                            Icons.Default.Key,
-                            contentDescription = null,
-                            tint = ForgeWarning,
-                            modifier = Modifier.size(16.dp)
-                        )
-                        Spacer(Modifier.width(8.dp))
-                        Text(
-                            text = "No API key configured",
-                            style = MaterialTheme.typography.bodyMedium,
-                            color = ForgeTextSecondary
-                        )
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(14.dp),
-                        color = ElectricAmber.copy(alpha = 0.14f),
-                        border = BorderStroke(0.5.dp, ElectricAmber.copy(alpha = 0.5f)),
-                        modifier = Modifier.clickable(onClick = onConfigureApiKey)
-                    ) {
-                        Text(
-                            text = "Configure API Key",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = ElectricAmber,
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
-                        )
-                    }
-                }
-            }
-
             // Open Canvas Body
             Box(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
-                    .haze(state = hazeState)
+
             ) {
                 if (isHome) {
-                    Box(
-                        modifier = Modifier.fillMaxSize(),
-                        contentAlignment = Alignment.Center
+                    ForgeHorizon(Modifier.fillMaxWidth().height(235.dp))
+                    Column(
+                        Modifier.fillMaxSize().padding(top = 64.dp).verticalScroll(rememberScrollState())
+                            .padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalArrangement = Arrangement.Center,
+                        horizontalAlignment = Alignment.CenterHorizontally
                     ) {
-                        Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                            ForgeAmberSpark()
-                            Spacer(Modifier.height(14.dp))
+                        if (ForgeAppearance.showWelcome) {
+                            ForgeStar(Modifier.size(108.dp))
                             Text(
-                                text = "Ready when you are.",
+                                "How can I help you today?",
+                                modifier = Modifier.widthIn(max = 270.dp),
                                 style = MaterialTheme.typography.headlineSmall,
-                                color = ForgeTextPrimary
+                                fontWeight = FontWeight.SemiBold,
+                                textAlign = androidx.compose.ui.text.style.TextAlign.Center
                             )
+                            Spacer(Modifier.height(24.dp))
+                        }
+                        if (inputText.isBlank()) Row(Modifier.widthIn(max = 420.dp).fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(7.dp)) {
+                            PromptChip(Icons.Outlined.Code, "Code", Modifier.weight(1f)) { startPrompt("Help me write code for ") }
+                            PromptChip(Icons.Outlined.Layers, "Build", Modifier.weight(1f)) { startPrompt("Help me build ") }
+                            PromptChip(Icons.Outlined.BarChart, "Analyze", Modifier.weight(1f)) { startPrompt("Help me analyze ") }
+                            PromptChip(Icons.Outlined.Search, "Research", Modifier.weight(1f)) { startPrompt("Help me research ") }
                         }
                     }
                 } else {
                     LazyColumn(
                         state = listState,
-                        contentPadding = PaddingValues(horizontal = 20.dp, vertical = 14.dp),
-                        verticalArrangement = Arrangement.spacedBy(20.dp),
+                        contentPadding = PaddingValues(start=16.dp,end=16.dp,top=headerPadding,bottom=10.dp),
+                        verticalArrangement = Arrangement.spacedBy(if(ForgeAppearance.compact) 4.dp else 10.dp),
                         modifier = Modifier.fillMaxSize()
                     ) {
                         val lastAssistantId = messages.lastOrNull { it.role == MessageRole.ASSISTANT }?.id
-                        itemsIndexed(messages, key = { _, msg -> msg.id }) { _, msg ->
-                            MessageBubble(
+                        itemsIndexed(messages, key = { _, msg -> msg.id }, contentType = { _, msg -> msg.role }) { _, msg ->
+                            if(msg.taskOnly && msg.role==MessageRole.ASSISTANT) com.forge.ai.ui.components.TaskBubble(msg,if(msg.isStreaming) uiState.agentStatus else null)
+                            else MessageBubble(
                                 message = msg,
                                 isLastAssistantMessage = msg.id == lastAssistantId && !uiState.isGenerating,
-                                agentStatusText = uiState.agentStatus,
+                                agentStatusText = if(msg.isStreaming) uiState.agentStatus else null,
                                 isSpeakingThisMessage = speakingMessageId == msg.id,
                                 hasLiveBrowserPreview = activeWebView != null,
                                 onOpenBrowserPreview = { showBrowserPreview = true },
+                                onExportActivity = { content -> pendingActivityExport = content; activityExporter.launch("forge-activity.txt") },
                                 onReadAloudToggle = if (ttsReady) { text ->
                                     if (speakingMessageId == msg.id) {
                                         tts.stop()
@@ -639,13 +616,14 @@ fun ChatScreen(
                                 }
                             )
                         }
+                        item(key="chat-tail") { Spacer(Modifier.height(1.dp)) }
                     }
 
                     androidx.compose.animation.AnimatedVisibility(
-                        visible = listState.canScrollForward,
+                        visible = !near,
                         modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 16.dp, bottom = 12.dp)
+                            .align(Alignment.BottomCenter)
+                            .padding(bottom = 12.dp)
                             .wrapContentSize()
                     ) {
                         Surface(
@@ -653,13 +631,15 @@ fun ChatScreen(
                             color = ForgeSurface,
                             border = BorderStroke(0.5.dp, ForgeHairline),
                             modifier = Modifier
-                                .requiredSize(38.dp)
+                                .requiredSize(48.dp)
                                 .clip(CircleShape)
                                 .clickable {
                                     haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                     scope.launch {
                                         if (messages.isNotEmpty()) {
-                                            listState.animateScrollToItem(messages.lastIndex)
+                                            if (com.forge.ai.ui.theme.ForgeMotion.isReducedMotion(context)) listState.scrollToItem(messages.size)
+                                            else listState.animateScrollToItem(messages.size)
+                                            follow=true
                                         }
                                     }
                                 }
@@ -668,53 +648,56 @@ fun ChatScreen(
                                 Icon(
                                     imageVector = Icons.Default.KeyboardArrowDown,
                                     contentDescription = "Scroll to bottom",
-                                    tint = ElectricAmber,
+                                    tint = ForgeBlue,
                                     modifier = Modifier.size(20.dp)
                                 )
                             }
                         }
                     }
                 }
-            }
-
-            // Home Prompt Strip
-            AnimatedVisibility(visible = isHome, enter = fadeIn(), exit = fadeOut()) {
+                val scrolled by remember(listState,isHome) { derivedStateOf { !isHome && listState.canScrollBackward } }
+                val headerColor by androidx.compose.animation.animateColorAsState(
+                    ForgeBackground.copy(alpha = if (scrolled) .96f else 0f), label = "Header")
                 Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .horizontalScroll(rememberScrollState())
-                        .padding(horizontal = 16.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    Modifier.align(Alignment.TopCenter).fillMaxWidth().onSizeChanged { headerPixels = it.height }.background(headerColor)
+                        .padding(horizontal = 8.dp, vertical = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    PromptChip(
-                        icon = Icons.Default.Description,
-                        label = "Summarize PDF",
-                        onClick = { inputText = "Summarize the key takeaways from my document in 5 bullet points" }
-                    )
-                    PromptChip(
-                        icon = Icons.Default.Sell,
-                        label = "Compare prices",
-                        onClick = { inputText = "Best smartphone under ₹25,000 right now? Compare top 3." }
-                    )
-                    PromptChip(
-                        icon = Icons.AutoMirrored.Filled.Send,
-                        label = "Draft reply",
-                        onClick = { inputText = "Draft a crisp, polite reply accepting the project timeline" }
-                    )
-                    PromptChip(
-                        icon = Icons.Default.AutoAwesome,
-                        label = "Brainstorm ideas",
-                        onClick = { inputText = "Brainstorm 5 creative weekend app ideas I can ship fast" }
-                    )
-                    Spacer(Modifier.width(12.dp))
+                    ForgeRoundAction(Icons.Outlined.Menu, "Open sidebar", action = onOpenDrawer)
+                    ForgeStar(Modifier.size(26.dp))
+                    Column(Modifier.weight(1f).heightIn(min = 48.dp).clickable(enabled = !isHome) { modelMenu = true }.padding(start = 3.dp), verticalArrangement = Arrangement.Center) {
+                        Text("Forge AI", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                            style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
+                        if (!isHome) Text(
+                            uiState.currentSession.title.takeIf { it.isNotBlank() && it != "New chat" }
+                                ?: latestResponse?.inferenceLabel?.let { formatShortModelLabel(it.substringAfter(" · ", it)) }
+                                    ?.takeIf { it.isNotBlank() } ?: "Kado",
+                            style = MaterialTheme.typography.labelSmall, color = ForgeTextMuted,
+                            maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    if (isHome) ForgeRoundAction(Icons.Outlined.Search, "Search chats", action = onSearchChats)
+                    ForgeRoundAction(Icons.Outlined.EditNote, "New chat", action = onNewChat)
+                    if (!isHome) Box {
+                        ForgeRoundAction(Icons.Outlined.MoreVert, "Conversation menu") { conversationMenu = true }
+                        ForgeDropdownMenu(conversationMenu,{ conversationMenu=false }) {
+                            DropdownMenuItem({ Text("Rename") },{ conversationMenu=false; onRenameChat() },enabled=!uiState.isGenerating)
+                            DropdownMenuItem({ Text(if(uiState.currentSession.isPinned) "Unpin" else "Pin chat") },
+                                { conversationMenu=false; onPinChat() },enabled=!uiState.isGenerating)
+                            DropdownMenuItem({ Text("Settings") },{ conversationMenu=false; onOpenSettings() })
+                        }
+                    }
                 }
             }
 
-            pendingMcpApproval?.let { req ->
+            if(pendingMcpApproval?.serverName=="Task approval") {
+                if(uiState.isAgentMode && pendingMcpApproval.agentSessionId==uiState.currentSession.id)
+                    com.forge.ai.ui.components.TaskApproval(pendingMcpApproval,onResolveMcpApproval)
+            } else pendingMcpApproval?.let { req ->
                 Surface(
                     shape = RoundedCornerShape(14.dp),
                     color = ForgeSurface,
-                    border = BorderStroke(0.8.dp, ElectricAmber.copy(alpha = 0.55f)),
+                    border = BorderStroke(0.8.dp, ForgeBlue.copy(alpha = 0.55f)),
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(horizontal = 20.dp, vertical = 6.dp)
@@ -723,28 +706,29 @@ fun ChatScreen(
                         Text(
                             text = "${req.serverName} • ${req.toolName}",
                             style = MaterialTheme.typography.labelLarge,
-                            color = ElectricAmber,
+                            color = ForgeBlue,
                             maxLines = 1,
                             overflow = TextOverflow.Ellipsis
                         )
                         if (req.argumentsJson.isNotBlank()) {
                             Text(
-                                text = req.argumentsJson.take(160),
+                                text = if(req.serverName=="Workspace modification") req.argumentsJson else req.argumentsJson.take(160),
+                                modifier = Modifier.heightIn(max=240.dp).verticalScroll(rememberScrollState()),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = ForgeTextSecondary,
-                                maxLines = 2,
+                                maxLines = if(req.serverName=="Workspace modification") Int.MAX_VALUE else 2,
                                 overflow = TextOverflow.Ellipsis
                             )
                         }
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             Surface(
                                 shape = RoundedCornerShape(10.dp),
-                                color = ElectricAmber,
+                                color = ForgeBlue,
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable {
                                         haptics.performHapticFeedback(HapticFeedbackType.LongPress)
-                                        onResolveMcpApproval(true)
+                                        onResolveMcpApproval(pendingMcpApproval.requestId, true)
                                     }
                             ) {
                                 Text(
@@ -764,7 +748,7 @@ fun ChatScreen(
                                     .clip(RoundedCornerShape(10.dp))
                                     .clickable {
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        onResolveMcpApproval(false)
+                                        onResolveMcpApproval(pendingMcpApproval.requestId, false)
                                     }
                             ) {
                                 Text(
@@ -810,12 +794,7 @@ fun ChatScreen(
                                 modifier = Modifier.padding(horizontal = 10.dp, vertical = 7.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
-                                Icon(
-                                    imageVector = if (item.mimeType.startsWith("image/")) Icons.Default.Image else Icons.Default.Description,
-                                    contentDescription = null,
-                                    tint = ElectricAmber,
-                                    modifier = Modifier.size(16.dp)
-                                )
+                                com.forge.ai.ui.components.AttachmentPreview(item)
                                 Spacer(Modifier.width(7.dp))
                                 Column {
                                     Text(
@@ -827,196 +806,186 @@ fun ChatScreen(
                                         modifier = Modifier.width(110.dp)
                                     )
                                     Text(
-                                        text = item.formattedSize,
+                                        text = item.textSnippet?.take(80)?.replace('\n',' ')?.ifBlank { null }
+                                            ?: if(item.imageDataUri!=null || item.taskFile!=null) item.formattedSize else "File reference · ${item.formattedSize}",
+                                        maxLines=1,overflow=TextOverflow.Ellipsis,modifier=Modifier.width(116.dp),
                                         style = MaterialTheme.typography.labelSmall,
                                         color = ForgeTextMuted
                                     )
                                 }
                                 Spacer(Modifier.width(6.dp))
-                                Icon(
-                                    imageVector = Icons.Default.Close,
-                                    contentDescription = "Remove attachment",
-                                    tint = ForgeTextSecondary,
-                                    modifier = Modifier
-                                        .size(16.dp)
-                                        .clickable { attachments.remove(item) }
-                                )
+                                IconButton({attachments.remove(item)}) { Icon(Icons.Outlined.Close,"Remove ${item.name}",Modifier.size(18.dp)) }
                             }
                         }
                     }
                 }
             }
 
-            // Web Toggle & Cited Sources above Composer Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .horizontalScroll(rememberScrollState())
-                    .padding(start = 20.dp, end = 20.dp, top = 6.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(18.dp),
-                    color = if (uiState.webAccessEnabled) ElectricAmber.copy(alpha = 0.14f) else ForgeSurface,
-                    border = BorderStroke(
-                        0.5.dp,
-                        if (uiState.webAccessEnabled) ElectricAmber.copy(alpha = 0.55f) else ForgeHairline
-                    ),
-                    modifier = Modifier
-                        .clip(RoundedCornerShape(18.dp))
-                        .clickable {
-                            haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                            onToggleWebAccess()
+            if (uiState.isAgentMode) {
+                Box(Modifier.fillMaxWidth().padding(end = 12.dp), contentAlignment = Alignment.CenterEnd) {
+                    if (uiState.isGenerating || uiState.developmentPaused) {
+                        TextButton(onClick = if (uiState.developmentPaused) onResumeDevelopment else onPauseDevelopment) {
+                            Text(if (uiState.developmentPaused) "Resume" else "Pause")
                         }
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(5.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Language,
-                            contentDescription = "Web Research",
-                            tint = if (uiState.webAccessEnabled) ElectricAmber else ForgeTextSecondary,
-                            modifier = Modifier.size(14.dp)
-                        )
-                        Text(
-                            text = "Web",
-                            style = MaterialTheme.typography.labelMedium,
-                            color = if (uiState.webAccessEnabled) ElectricAmber else ForgeTextSecondary,
-                            maxLines = 1,
-                            softWrap = false
-                        )
-                    }
-                }
-                if (settings.liveVoiceMode) {
-                    val voiceStatusLabel = when {
-                        isListeningVoice -> "Live Voice · Listening"
-                        speakingMessageId != null -> "Live Voice · Speaking"
-                        else -> "Live Voice · On"
-                    }
-                    Surface(
-                        shape = RoundedCornerShape(18.dp),
-                        color = ElectricAmber.copy(alpha = 0.14f),
-                        border = BorderStroke(0.5.dp, ElectricAmber.copy(alpha = 0.55f)),
-                        modifier = Modifier
-                            .clip(RoundedCornerShape(18.dp))
-                            .clickable {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                tts.stop()
-                                speakingMessageId = null
-                                speechRecognizer.stopListening()
-                                onToggleLiveVoiceMode(false)
-                            }
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.spacedBy(5.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Mic,
-                                contentDescription = "Turn off Live Voice",
-                                tint = ElectricAmber,
-                                modifier = Modifier.size(14.dp)
-                            )
-                            Text(
-                                text = voiceStatusLabel,
-                                style = MaterialTheme.typography.labelMedium,
-                                color = ElectricAmber,
-                                maxLines = 1,
-                                softWrap = false
-                            )
-                        }
-                    }
-                }
-                if (uiState.webSources.isNotEmpty()) {
-                    uiState.webSources.forEach { src ->
-                        Surface(
-                            shape = RoundedCornerShape(16.dp),
-                            color = ForgeSurface,
-                            border = BorderStroke(0.5.dp, ForgeHairline),
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(16.dp))
-                                .clickable { inspectWebSource = src }
-                        ) {
-                            Text(
-                                text = src.title,
-                                style = MaterialTheme.typography.labelSmall,
-                                color = ElectricAmber,
-                                maxLines = 1,
-                                softWrap = false,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier
-                                    .widthIn(max = 150.dp)
-                                    .padding(horizontal = 9.dp, vertical = 6.dp)
-                            )
-                        }
-                    }
+                    } else com.forge.ai.ui.components.TaskSettings { inputText = it }
                 }
             }
-
-            // Floating Liquid Glass Composer Pill
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .background(Color.Transparent)
-                    .padding(horizontal = 16.dp, vertical = 12.dp)
-            ) {
-                Surface(
-                    shape = RoundedCornerShape(28.dp),
-                    color = Color(0xFF161922),
-                    border = BorderStroke(0.5.dp, Color(0x1AFFFFFF)),
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(28.dp))
-                ) {
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(start = 8.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        IconButton(
-                            onClick = {
-                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                showAttachSheet = true
-                            },
-                            modifier = Modifier.size(44.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = "Attach",
-                                tint = ForgeTextSecondary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .padding(horizontal = 4.dp, vertical = 8.dp),
-                            contentAlignment = Alignment.CenterStart
-                        ) {
+            ChatComposerSurface {
+                        Box(Modifier.fillMaxWidth().padding(start=16.dp,end=16.dp,top=14.dp,bottom=6.dp).heightIn(min=36.dp),
+                            contentAlignment=Alignment.TopStart) {
                             if (inputText.isEmpty()) {
                                 Text(
                                     text = if (isListeningVoice) "Listening..."
-                                    else if (isHome) "Ask or give a task..." else "Ask a follow-up...",
+                                    else if (uiState.isAgentMode) "Describe a task…" else "Message Forge AI…",
                                     style = MaterialTheme.typography.bodyLarge,
-                                    color = if (isListeningVoice) ElectricAmber else ForgeTextMuted
+                                    color = if (isListeningVoice) ForgeBlue else ForgeTextMuted
                                 )
                             }
                             BasicTextField(
                                 value = inputText,
                                 onValueChange = { inputText = it },
                                 textStyle = MaterialTheme.typography.bodyLarge.copy(color = ForgeTextPrimary),
-                                cursorBrush = SolidColor(ElectricAmber),
+                                cursorBrush = SolidColor(ForgeBlue),
                                 maxLines = 5,
-                                modifier = Modifier.fillMaxWidth()
+                                modifier = Modifier.fillMaxWidth().focusRequester(composerFocus)
                             )
                         }
+                        val voiceAvailable=remember(speechRecognizer) { speechRecognizer.isAvailable() }
+                        Row(Modifier.fillMaxWidth().padding(start=6.dp,end=8.dp,bottom=6.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Box {
+                        IconButton(
+                            onClick = {
+                                haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                showAttachSheet = true
+                            },
+                            modifier = Modifier.size(48.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Outlined.Add,
+                                contentDescription = "Attach",
+                                tint = ForgeTextSecondary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                                AttachmentSheet(expanded=showAttachSheet,
+            onDismiss = { showAttachSheet = false },
+            onTakePhoto = {
+                if (PermissionHelper.isGranted(context, ForgePermissionType.CAMERA)) {
+                    val uri = AttachmentHelper.createCameraUri(context)
+                    pendingCameraUri = uri
+                    takePictureLauncher.launch(uri)
+                } else {
+                    cameraPermLauncher.launch(ForgePermissionType.CAMERA.permissions)
+                }
+            },
+            onPickMedia = {
+                mediaPickerLauncher.launch(
+                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                )
+            },
+                                    onPickDocuments={docsPickerLauncher.launch(arrayOf("text/*","application/json","application/xml"))},
+                                    onPickFiles={docsPickerLauncher.launch(arrayOf("*/*"))})
+                            }
+                        Box {
+                            val active=uiState.webAccessEnabled && settings.toolsAccess!="Off"
+                            IconButton({capabilityMenu=true}) {
+                                BadgedBox(badge={ if(active || settings.cortexMode!="AUTO") Badge(containerColor=ForgeBlue) }) {
+                                    Icon(Icons.Outlined.Tune,"Capabilities · Cortex ${settings.cortexMode} · Web ${if(active) "on" else "off"} · Tools ${settings.toolsAccess}")
+                                }
+                            }
+                            ForgeDropdownMenu(capabilityMenu,{capabilityMenu=false;cortexMenu=false}) {
+                                listOf(ForgeMode.ASSISTANT to "Assistant", ForgeMode.AGENT to "Agent Mode").forEach { (value, label) ->
+                                    DropdownMenuItem({ Text(label) }, {
+                                        capabilityMenu = false
+                                        onSetMode(value)
+                                    }, enabled = !uiState.isGenerating,
+                                        trailingIcon = { if (value == mode) Icon(Icons.Outlined.Check, null) })
+                                }
+                                HorizontalDivider()
 
+                                if(cortexMenu) {
+                                    DropdownMenuItem({Text("Forge Cortex")},{cortexMenu=false},leadingIcon={Icon(Icons.Outlined.ChevronLeft,"Back")})
+                                    listOf("Auto","Off","On").forEach { name ->
+                                        DropdownMenuItem({Text(name)},{onChooseCortex(name.uppercase());cortexMenu=false},
+                                            trailingIcon={if(name.uppercase()==settings.cortexMode) Icon(Icons.Outlined.Check,null)})
+                                    }
+                                } else {
+                                    DropdownMenuItem({Text("Cortex · "+settings.cortexMode.lowercase().replaceFirstChar { it.uppercase() })},
+                                        {cortexMenu=true},leadingIcon={Icon(Icons.Outlined.Psychology,null)},trailingIcon={Icon(Icons.Outlined.ChevronRight,null)})
+                                    DropdownMenuItem({Text("Web")},onToggleWebAccess,enabled=settings.toolsAccess!="Off" && !uiState.isGenerating,
+                                        leadingIcon={Icon(Icons.Outlined.Language,null)},trailingIcon={Switch(active,null,enabled=settings.toolsAccess!="Off")})
+                                    DropdownMenuItem({Text("Tools · "+settings.toolsAccess)},onCycleTools,enabled=!uiState.isGenerating,
+                                        leadingIcon={Icon(Icons.Outlined.Security,null)},trailingIcon={Icon(Icons.Outlined.Sync,"Cycle tool access")})
+                                    if(voiceAvailable && ttsReady) DropdownMenuItem({Text("Live voice")},{
+                                        if(settings.liveVoiceMode) {tts.stop();speakingMessageId=null;speechRecognizer.stopListening()}
+                                        onToggleLiveVoiceMode(!settings.liveVoiceMode)
+                                    },leadingIcon={Icon(Icons.Outlined.Headphones,null)},trailingIcon={Switch(settings.liveVoiceMode,null)})
+                                    if(uiState.webSources.isNotEmpty()) {
+                                        HorizontalDivider()
+                                        uiState.webSources.forEach { src ->
+                                            DropdownMenuItem({Text(src.title,Modifier.widthIn(max=200.dp),maxLines=1,overflow=TextOverflow.Ellipsis)},
+                                                {capabilityMenu=false;inspectWebSource=src})
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                Box {
+                    Row(
+                        Modifier.heightIn(min = 48.dp).forgeGlass(CircleShape)
+                            .forgePress { modelMenu = true }.padding(horizontal = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        ForgeStar(Modifier.size(17.dp))
+                        Text("Kado",style=MaterialTheme.typography.labelLarge)
+                        Icon(Icons.Outlined.ExpandMore,"Model options",Modifier.size(18.dp))
+                    }
+                }
+                if (modelMenu) {
+                    ModalBottomSheet(
+                        onDismissRequest = { modelMenu = false },
+                        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+                        shape = RoundedCornerShape(topStart = 30.dp, topEnd = 30.dp),
+                        containerColor = ForgeSurface
+                    ) {
+                        Column(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, bottom = 24.dp)) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text("Model", Modifier.weight(1f), style = MaterialTheme.typography.headlineSmall)
+                                IconButton({ modelMenu = false }) { Icon(Icons.Outlined.Close, "Close model panel") }
+                            }
+                            Spacer(Modifier.height(10.dp))
+                            Row(Modifier.fillMaxWidth().forgeGlass(RoundedCornerShape(18.dp)).padding(14.dp),
+                                verticalAlignment = Alignment.CenterVertically) {
+                                ForgeStar(Modifier.size(38.dp))
+                                Column(Modifier.weight(1f).padding(horizontal = 10.dp)) {
+                                    Text("Kado", style = MaterialTheme.typography.titleMedium)
+                                    Text(if (kadoConnected) "Default provider" else "Sign in required",
+                                        style = MaterialTheme.typography.bodySmall, color = ForgeTextMuted)
+                                }
+                                if (!kadoConnected) {
+                                    TextButton({ modelMenu = false; onConfigureApiKey() }) { Text("Connect") }
+                                } else Icon(Icons.Outlined.Check, "Selected", tint = MaterialTheme.colorScheme.primary)
+                            }
+                        }
+                    }
+                }
+                            Spacer(Modifier.weight(1f))
+                            if(voiceAvailable && !uiState.isGenerating && !isListeningVoice) {
+                                IconButton(
+                                    onClick = {
+                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
+                                        if (speakingMessageId != null) {
+                                            tts.stop()
+                                            speakingMessageId = null
+                                        }
+                                        if (PermissionHelper.isGranted(context, ForgePermissionType.MICROPHONE)) {
+                                            speechRecognizer.startListening()
+                                        } else {
+                                            micPermLauncher.launch(ForgePermissionType.MICROPHONE.permissions)
+                                        }
+                                    },
+                                ) { Icon(Icons.Outlined.GraphicEq,"Voice input",tint=if(settings.liveVoiceMode) ForgeBlue else ForgeTextSecondary) }
+                            }
                         if (isListeningVoice) {
                             LiveVoiceWaveform(modifier = Modifier.padding(end = 8.dp))
                         }
@@ -1045,9 +1014,9 @@ fun ChatScreen(
                                         containerColor = ForgeSurfaceVariant,
                                         contentColor = ForgeTextPrimary
                                     ),
-                                    modifier = Modifier.size(44.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
-                                    Icon(Icons.Default.Stop, contentDescription = "Stop", modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Outlined.Stop, contentDescription = "Stop", modifier = Modifier.size(20.dp))
                                 }
                                 3 -> FilledIconButton(
                                     onClick = {
@@ -1056,12 +1025,12 @@ fun ChatScreen(
                                     },
                                     shape = CircleShape,
                                     colors = IconButtonDefaults.filledIconButtonColors(
-                                        containerColor = ElectricAmber,
-                                        contentColor = ForgeBackground
+                                        containerColor = ForgeBlue,
+                                        contentColor = Color(0xFF07192E)
                                     ),
-                                    modifier = Modifier.size(44.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
-                                    Icon(Icons.Default.Stop, contentDescription = "Stop voice", modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Outlined.Stop, contentDescription = "Stop voice", modifier = Modifier.size(20.dp))
                                 }
                                 1 -> FilledIconButton(
                                     onClick = {
@@ -1070,73 +1039,23 @@ fun ChatScreen(
                                     },
                                     shape = CircleShape,
                                     colors = IconButtonDefaults.filledIconButtonColors(
-                                        containerColor = ElectricAmber,
-                                        contentColor = ForgeBackground
+                                        containerColor = ForgeBlue,
+                                        contentColor = Color(0xFF07192E)
                                     ),
-                                    modifier = Modifier.size(44.dp)
+                                    modifier = Modifier.size(48.dp)
                                 ) {
-                                    Icon(Icons.Default.ArrowUpward, contentDescription = "Send", modifier = Modifier.size(20.dp))
+                                    Icon(Icons.Outlined.ArrowUpward, contentDescription = "Send", modifier = Modifier.size(20.dp))
                                 }
-                                else -> FilledIconButton(
-                                    onClick = {
-                                        haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                        if (speakingMessageId != null) {
-                                            tts.stop()
-                                            speakingMessageId = null
-                                        }
-                                        if (PermissionHelper.isGranted(context, ForgePermissionType.MICROPHONE)) {
-                                            speechRecognizer.startListening()
-                                        } else {
-                                            micPermLauncher.launch(ForgePermissionType.MICROPHONE.permissions)
-                                        }
-                                    },
-                                    shape = CircleShape,
+                                else -> FilledIconButton({}, enabled = false, modifier = Modifier.size(48.dp),
                                     colors = IconButtonDefaults.filledIconButtonColors(
-                                        containerColor = ForgeSurfaceVariant,
-                                        contentColor = ForgeTextPrimary
-                                    ),
-                                    modifier = Modifier.size(44.dp)
-                                ) {
-                                    Icon(Icons.Default.GraphicEq, contentDescription = "Voice Input", modifier = Modifier.size(20.dp))
+                                        disabledContainerColor = ForgeBlue.copy(alpha = .55f),
+                                        disabledContentColor = Color.White
+                                    )) {
+                                    Icon(Icons.Outlined.ArrowUpward,"Send")
                                 }
                             }
                         }
                     }
-
-                    androidx.compose.animation.AnimatedVisibility(
-                        visible = listState.canScrollForward,
-                        modifier = Modifier
-                            .align(Alignment.BottomEnd)
-                            .padding(end = 16.dp, bottom = 12.dp)
-                            .wrapContentSize()
-                    ) {
-                        Surface(
-                            shape = CircleShape,
-                            color = ForgeSurface,
-                            border = BorderStroke(0.5.dp, ForgeHairline),
-                            modifier = Modifier
-                                .requiredSize(38.dp)
-                                .clip(CircleShape)
-                                .clickable {
-                                    haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
-                                    scope.launch {
-                                        if (messages.isNotEmpty()) {
-                                            listState.animateScrollToItem(messages.lastIndex)
-                                        }
-                                    }
-                                }
-                        ) {
-                            Box(contentAlignment = Alignment.Center) {
-                                Icon(
-                                    imageVector = Icons.Default.KeyboardArrowDown,
-                                    contentDescription = "Scroll to bottom",
-                                    tint = ElectricAmber,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                            }
-                        }
-                    }
-                }
             }
         }
         SnackbarHost(
@@ -1152,38 +1071,6 @@ fun ChatScreen(
             url = src.url,
             title = src.title,
             onDismiss = { inspectWebSource = null }
-        )
-    }
-
-    if (showAttachSheet) {
-        AttachmentSheet(
-            onDismiss = { showAttachSheet = false },
-            onTakePhoto = {
-                if (PermissionHelper.isGranted(context, ForgePermissionType.CAMERA)) {
-                    val uri = AttachmentHelper.createCameraUri(context)
-                    pendingCameraUri = uri
-                    takePictureLauncher.launch(uri)
-                } else {
-                    cameraPermLauncher.launch(ForgePermissionType.CAMERA.permissions)
-                }
-            },
-            onPickMedia = {
-                mediaPickerLauncher.launch(
-                    PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageAndVideo)
-                )
-            },
-            onPickDocuments = {
-                docsPickerLauncher.launch(
-                    arrayOf(
-                        "application/zip",
-                        "application/x-zip-compressed",
-                        "application/pdf",
-                        "text/*",
-                        "application/json",
-                        "application/octet-stream"
-                    )
-                )
-            }
         )
     }
 
@@ -1220,7 +1107,7 @@ fun ChatScreen(
             },
             confirmButton = {
                 TextButton(onClick = { onResolveConfirmation(true) }) {
-                    Text("Approve", color = ElectricAmber)
+                    Text("Approve", color = ForgeBlue)
                 }
             }
         )
@@ -1254,99 +1141,33 @@ fun ChatScreen(
                         .fillMaxWidth()
                         .weight(1f)
                 ) {
-                    AndroidView(
-                        factory = {
-                            (activeWebView.parent as? ViewGroup)?.removeView(activeWebView)
-                            activeWebView
-                        },
-                        modifier = Modifier.fillMaxSize()
-                    )
+                    androidx.compose.runtime.key(activeWebView) {
+                        AndroidView(
+                            factory = {
+                                (activeWebView.parent as? ViewGroup)?.removeView(activeWebView)
+                                activeWebView
+                            },
+                            modifier = Modifier.fillMaxSize()
+                        )
+                    }
                 }
             }
         }
     }
 }
 
+// A non-inline content boundary keeps the composer's register allocation
+// separate from ChatScreen's launchers, state and conversation layout.
 @Composable
-private fun AutoModeIndicator(mode: ForgeMode) {
-    val isAgent = mode == ForgeMode.AGENT
-    val pillOffset by animateDpAsState(
-        targetValue = if (isAgent) 84.dp else 0.dp,
-        animationSpec = ForgeMotion.springSnappy(),
-        label = "auto_mode_slide"
-    )
-    val assistantColor by animateColorAsState(
-        targetValue = if (!isAgent) ForgeTextPrimary else ForgeTextMuted,
-        label = "assistant_fg"
-    )
-    val agentColor by animateColorAsState(
-        targetValue = if (isAgent) ForgeTextPrimary else ForgeTextMuted,
-        label = "agent_fg"
-    )
-
+private fun ChatComposerSurface(content: @Composable ColumnScope.() -> Unit) {
     Box(
-        modifier = Modifier
-            .height(32.dp)
-            .width(156.dp),
-        contentAlignment = Alignment.CenterStart
+        modifier = Modifier.fillMaxWidth().background(Color.Transparent)
+            .padding(start = 12.dp, end = 12.dp, bottom = 10.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .offset(x = pillOffset)
-                .width(if (isAgent) 72.dp else 84.dp)
-                .height(28.dp)
-                .clip(RoundedCornerShape(16.dp))
-                .background(ForgeSurface)
+        Column(
+            modifier = Modifier.fillMaxWidth().animateContentSize().forgeGlass(RoundedCornerShape(26.dp)),
+            content = content
         )
-        Row(
-            modifier = Modifier.fillMaxSize(),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Row(
-                modifier = Modifier.width(84.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (!isAgent) {
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(ElectricAmber)
-                    )
-                    Spacer(Modifier.width(5.dp))
-                }
-                Text(
-                    text = "Assistant",
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = if (!isAgent) FontWeight.SemiBold else FontWeight.Medium
-                    ),
-                    color = assistantColor
-                )
-            }
-            Row(
-                modifier = Modifier.width(72.dp),
-                horizontalArrangement = Arrangement.Center,
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (isAgent) {
-                    Box(
-                        modifier = Modifier
-                            .size(5.dp)
-                            .clip(CircleShape)
-                            .background(ElectricAmber)
-                    )
-                    Spacer(Modifier.width(5.dp))
-                }
-                Text(
-                    text = "Agent",
-                    style = MaterialTheme.typography.labelMedium.copy(
-                        fontWeight = if (isAgent) FontWeight.SemiBold else FontWeight.Medium
-                    ),
-                    color = agentColor
-                )
-            }
-        }
     }
 }
 
@@ -1354,36 +1175,25 @@ private fun AutoModeIndicator(mode: ForgeMode) {
 private fun PromptChip(
     icon: ImageVector,
     label: String,
+    modifier: Modifier = Modifier,
     onClick: () -> Unit
 ) {
-    Surface(
-        shape = RoundedCornerShape(14.dp),
-        color = ForgeSurface.copy(alpha = 0.85f),
-        border = BorderStroke(0.5.dp, ForgeHairline),
-        modifier = Modifier.clickable(onClick = onClick)
+    Column(
+        modifier.forgeGlass(RoundedCornerShape(17.dp)).clickable(onClick = onClick)
+            .heightIn(min = 72.dp).padding(vertical = 10.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(7.dp, Alignment.CenterVertically)
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = ForgeTextSecondary,
-                modifier = Modifier.size(14.dp)
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                text = label,
-                style = MaterialTheme.typography.labelMedium,
-                color = ForgeTextPrimary
-            )
-        }
+        Icon(icon, contentDescription = null, modifier = Modifier.size(22.dp))
+        Text(label, style = MaterialTheme.typography.labelSmall,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center)
     }
 }
 
-internal fun cleanTextForSpeech(raw: String): String = raw
-    .replace(Regex("<think>[\\s\\S]*?</think>", RegexOption.IGNORE_CASE), " ")
+internal fun nearTail(index:Int,total:Int,overflow:Int,threshold:Int):Boolean =
+    index>=total-2 && overflow<=threshold
+
+internal fun cleanTextForSpeech(raw: String): String = com.forge.ai.ui.components.stripThinkingTags(raw)
     .replace(Regex("```[\\s\\S]*?```"), " code block ")
     .replace(Regex("\\[([^\\]]+)]\\([^)]+\\)"), "$1")
     .replace(Regex("[`*_>#~]"), " ")

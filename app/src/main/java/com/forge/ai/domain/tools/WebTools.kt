@@ -29,7 +29,8 @@ class WebTools(
     private val httpClient: OkHttpClient = OkHttpClient.Builder()
         .connectTimeout(12, TimeUnit.SECONDS)
         .readTimeout(12, TimeUnit.SECONDS)
-        .followRedirects(true)
+        .dns(com.forge.ai.browser.PublicUrlPolicy.checkedDns)
+        .followRedirects(false)
         .build()
 ) {
 
@@ -117,18 +118,17 @@ class WebTools(
             }
 
             runCatching {
-                val jinaText = fetchViaJinaReader(rawUrl)
-                if (jinaText.isNotBlank()) {
-                    return@withContext ToolResult(truncateOutput(jinaText))
-                }
-
-                val directText = fetchDirectCleanText(rawUrl)
+                val directText = if(rawUrl.startsWith("https://",true)) {
+                    WebBrowserHelper(httpClient).fetchPages(listOf(rawUrl)).singleOrNull()?.readableText
+                        ?: return@withContext ToolResult("Destination could not be verified or fetched",true)
+                } else fetchDirectCleanText(rawUrl)
                 if (directText.isNotBlank()) {
                     return@withContext ToolResult(truncateOutput(directText))
                 }
 
                 ToolResult("(Empty page content)")
             }.getOrElse { err ->
+                if(err is kotlinx.coroutines.CancellationException) throw err
                 ToolResult("Failed to fetch URL: ${err.message}", isError = true)
             }
         }
@@ -232,22 +232,6 @@ class WebTools(
                 }
             }
         }.getOrDefault(emptyList())
-    }
-
-    private fun fetchViaJinaReader(url: String): String {
-        val req = Request.Builder()
-            .url("https://r.jina.ai/$url")
-            .header("User-Agent", USER_AGENT)
-            .header("Accept", "text/plain, text/markdown")
-            .get()
-            .build()
-
-        return runCatching {
-            httpClient.newCall(req).execute().use { resp ->
-                if (!resp.isSuccessful) return@use ""
-                resp.body?.string()?.trim().orEmpty()
-            }
-        }.getOrDefault("")
     }
 
     private fun fetchDirectCleanText(url: String): String {

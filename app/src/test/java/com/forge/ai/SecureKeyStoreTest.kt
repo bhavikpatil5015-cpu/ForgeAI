@@ -25,13 +25,20 @@ class SecureKeyStoreTest {
     }
 
     @Test
-    fun `encrypt returns empty for blank input and decrypt handles blank or legacy values`() {
+    fun `encrypt returns empty for blank input and rejects plaintext legacy values`() {
         val failingStore = SecureKeyStore(
             keyProvider = { throw IllegalStateException("Simulated AndroidKeyStore unavailable") }
         )
 
         assertEquals("", failingStore.encrypt("   "))
         assertEquals("", failingStore.decrypt("   "))
-        assertEquals("legacy-key", failingStore.decrypt("  legacy-key  "))
+        assertEquals("", failingStore.decrypt("  legacy-key  "))
+    }
+
+    @Test
+    fun `never persists credentials in plaintext and redacts known provider keys`() {
+        val store = SecureKeyStore(keyProvider = { throw IllegalStateException("unavailable") })
+        assertEquals("", store.decrypt("nvapi-1234567890"))
+        assertEquals("key=[REDACTED_SECRET]", store.redactSecrets("key=nvapi-1234567890"))
     }
 }

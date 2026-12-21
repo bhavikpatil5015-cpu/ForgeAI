@@ -1,13 +1,16 @@
 package com.forge.ai
 
-import android.animation.ObjectAnimator
 import android.os.Bundle
-import android.view.View
-import android.view.animation.OvershootInterpolator
+import android.content.Intent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
-import androidx.core.animation.doOnEnd
+import com.forge.ai.ui.components.ForgeRoundAction
+import androidx.compose.material.icons.outlined.*
+import androidx.compose.material3.*
+import androidx.compose.foundation.layout.*
+import com.forge.ai.domain.model.ForgeMode
+import com.forge.ai.ui.components.forgePress
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
@@ -34,12 +37,15 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.material.icons.filled.Terminal
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.ChatBubbleOutline
 import androidx.compose.material.icons.filled.DeleteOutline
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.outlined.Groups
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material.icons.filled.MoreVert
@@ -60,7 +66,8 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.LaunchedEffect
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -75,19 +82,30 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.lifecycle.lifecycleScope
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.forge.ai.domain.model.ChatHistoryHelper
 import com.forge.ai.domain.model.ChatSession
 import com.forge.ai.ui.screens.AdvancedSettingsScreen
 import com.forge.ai.ui.screens.ChatScreen
+import com.forge.ai.ui.screens.ForgeTeamScreen
 import com.forge.ai.ui.screens.McpServersScreen
 import com.forge.ai.ui.screens.MemoryScreen
 import com.forge.ai.ui.screens.SettingsScreen
+import com.forge.ai.ui.screens.AccountsSheet
+import com.forge.ai.data.remote.ForgeCloudAccount
 import com.forge.ai.ui.state.ForgeViewModel
-import com.forge.ai.ui.theme.ElectricAmber
+import com.forge.ai.ui.theme.ForgeBlue
 import com.forge.ai.ui.theme.ForgeAITheme
+import com.forge.ai.ui.theme.ForgeStar
+import com.forge.ai.ui.theme.forgeBackdrop
+import com.forge.ai.ui.theme.forgeGlass
+import androidx.compose.ui.focus.onFocusChanged
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import com.forge.ai.ui.theme.ForgeBackground
 import com.forge.ai.ui.theme.ForgeHairline
 import com.forge.ai.ui.theme.ForgeSurface
@@ -98,138 +116,247 @@ import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
 class MainActivity : ComponentActivity() {
-    override fun onCreate(savedInstanceState: Bundle?) {
-        val splashScreen = installSplashScreen()
-        super.onCreate(savedInstanceState)
-        splashScreen.setOnExitAnimationListener { splashProvider ->
-            val iconView = splashProvider.iconView
-            val rootView = splashProvider.view
-            val scaleX = ObjectAnimator.ofFloat(iconView, View.SCALE_X, 1f, 1.15f).apply {
-                duration = 280L
-                interpolator = OvershootInterpolator(1.2f)
+    private var recovering = false
+
+    private fun handleKadoCallback(intent: Intent?) {
+        val uri = intent?.data ?: return
+        if (uri.scheme=="com.forge.ai" && uri.path=="/mcp/oauth") {
+            val app=application as ForgeApplication
+            lifecycleScope.launch {
+                try {
+                    app.mcpClient.finishOAuth(uri,app.mcpServersRepository)
+                    android.widget.Toast.makeText(app,"Connected. Tap Test Tools to refresh.",android.widget.Toast.LENGTH_LONG).show()
+                } catch (cancel:kotlinx.coroutines.CancellationException) { throw cancel }
+                catch (_:Exception) { android.widget.Toast.makeText(app,"MCP connection failed",android.widget.Toast.LENGTH_SHORT).show() }
             }
-            val scaleY = ObjectAnimator.ofFloat(iconView, View.SCALE_Y, 1f, 1.15f).apply {
-                duration = 280L
-                interpolator = OvershootInterpolator(1.2f)
-            }
-            val fadeOut = ObjectAnimator.ofFloat(rootView, View.ALPHA, 1f, 0f).apply {
-                duration = 320L
-                doOnEnd { splashProvider.remove() }
-            }
-            scaleX.start()
-            scaleY.start()
-            fadeOut.start()
+            return
         }
+        if (uri.scheme == "com.forge.ai") lifecycleScope.launch {
+            (application as ForgeApplication).kadoAuth.completeCallback(uri)
+        }
+    }
+
+    private fun handleCloudCallback(intent: Intent?) {
+        if (intent?.data?.scheme != ForgeCloudAccount.SCHEME) return
+        val app = application as ForgeApplication
+        app.handleCloudCallback(intent)
+        setIntent(Intent(this, MainActivity::class.java))
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        if (recovering) return
+        lifecycleScope.launch {
+            (application as ForgeApplication).initialization.await()
+            handleKadoCallback(intent)
+            handleCloudCallback(intent)
+        }
+    }
+
+    override fun onCreate(savedInstanceState: Bundle?) {
+        val trace = com.forge.ai.data.remote.StartupTrace
+        val report = trace.pendingReport()
+        if (report != null) {
+            recovering = true
+            setTheme(android.R.style.Theme_Material_NoActionBar)
+            // Do not restore a potentially broken Compose hierarchy into the recovery screen.
+            super.onCreate(null)
+            showStartupRecovery(report) {
+                if (trace.retry()) recreate()
+                else android.widget.Toast.makeText(this, "Could not reset crash report", android.widget.Toast.LENGTH_LONG).show()
+            }
+            return
+        }
+        trace.stage("activity.create")
+        val splash = installSplashScreen()
+        super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent {
-            ForgeAITheme {
-                Surface(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .systemBarsPadding(),
-                    color = ForgeBackground
-                ) {
-                    ForgeRootApp()
-                }
+        var ready = false
+        splash.setKeepOnScreenCondition { !ready }
+        val launchIntent = intent
+        lifecycleScope.launch {
+            (application as ForgeApplication).initialization.await()
+            handleKadoCallback(launchIntent)
+            handleCloudCallback(launchIntent)
+            trace.stage("compose.start")
+            setContent { ForgeAuthGate() }
+            ready = true
+        }
+    }
+}
+
+@Composable
+private fun ForgeAuthGate() {
+    val application = androidx.compose.ui.platform.LocalContext.current.applicationContext as ForgeApplication
+    val account = application.cloudAccount
+    val session by account.startup.collectAsStateWithLifecycle()
+    val verifiedOwner = (session as? com.forge.ai.data.remote.StartupSession.Authenticated)?.owner
+    if (verifiedOwner == null) {
+        val online by application.networkMonitor.isOnlineFlow.collectAsStateWithLifecycle(false)
+        com.forge.ai.ui.screens.ForgeAuthScreen(account, session, online, application.applicationScope)
+    } else androidx.compose.runtime.key(verifiedOwner) {
+        ForgeAITheme {
+            Surface(Modifier.fillMaxSize().systemBarsPadding(), color = ForgeBackground) {
+                ForgeRootApp()
             }
         }
     }
 }
 
 @Composable
-fun ForgeRootApp(vm: ForgeViewModel = viewModel()) {
+private fun ForgeRootApp(vm: ForgeViewModel = viewModel()) {
+    androidx.compose.runtime.LaunchedEffect(Unit) { com.forge.ai.data.remote.StartupTrace.stage("chat.navigation") }
     val navController = rememberNavController()
+    val navBackStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = navBackStackEntry?.destination?.route
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val scope = rememberCoroutineScope()
 
-    val uiState by vm.uiState.collectAsState()
-    val agentSkills by vm.agentSkills.collectAsState()
-    val settings by vm.settings.collectAsState()
-    val availableModels by vm.liveModels.collectAsState()
-    val sessions by vm.sessions.collectAsState()
-    val memories by vm.memories.collectAsState()
-    val mcpServers by vm.mcpServers.collectAsState()
-    val mcpStatuses by vm.mcpStatuses.collectAsState()
-    val pendingMcpApproval by vm.pendingMcpApproval.collectAsState()
-    val isOnline by vm.isOnline.collectAsState()
-    val activeWebView by vm.activeWebView.collectAsState()
-    val pendingConfirmation by vm.pendingBrowserConfirmation.collectAsState()
+    val uiState by vm.uiState.collectAsStateWithLifecycle()
+    val agentSkills by vm.agentSkills.collectAsStateWithLifecycle()
+    val teamTasks by vm.teamTasks.collectAsStateWithLifecycle()
+    val activeTeamTask by vm.activeTeamTask.collectAsStateWithLifecycle()
+    val pendingTeamApproval by vm.pendingTeamApproval.collectAsStateWithLifecycle()
+    val settings by vm.settings.collectAsStateWithLifecycle()
+    val application = androidx.compose.ui.platform.LocalContext.current.applicationContext as ForgeApplication
+    var accountCard by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf<String?>(null) }
+    fun openAccounts(card: String = "") {
+        accountCard = card
+        scope.launch { drawerState.close() }
+    }
+    val kadoStatus by application.kadoAuth.status.collectAsStateWithLifecycle()
+    var kadoGuideShown by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf(false) }
+    val kadoClientId by application.kadoAuth.clientId.collectAsStateWithLifecycle()
+    val sessions by vm.sessions.collectAsStateWithLifecycle()
+    val memories by vm.memories.collectAsStateWithLifecycle()
+    val mcpServers by vm.mcpServers.collectAsStateWithLifecycle()
+    val mcpStatuses by vm.mcpStatuses.collectAsStateWithLifecycle()
+    val pendingMcpApproval by vm.pendingMcpApproval.collectAsStateWithLifecycle()
+    val isOnline by vm.isOnline.collectAsStateWithLifecycle()
+    androidx.compose.runtime.LaunchedEffect(kadoStatus, isOnline) {
+        val needsKado = kadoStatus == "Not connected" || kadoStatus == "Kado session expired"
+        if (!kadoGuideShown && isOnline && needsKado) {
+            kadoGuideShown = true
+            if (accountCard == null) accountCard = "kado"
+        }
+    }
+    val activeWebView by vm.activeWebView.collectAsStateWithLifecycle()
+    val pendingConfirmation by vm.pendingBrowserConfirmation.collectAsStateWithLifecycle()
 
     var drawerSearch by remember { mutableStateOf("") }
+    val searchFocus = remember { FocusRequester() }
+    var searching by remember { mutableStateOf(false) }
+    val focusManager = androidx.compose.ui.platform.LocalFocusManager.current
+    androidx.compose.runtime.LaunchedEffect(drawerState.currentValue) {
+        if (drawerState.isClosed && searching) focusManager.clearFocus()
+    }
     var renameTarget by remember { mutableStateOf<ChatSession?>(null) }
     var renameBuffer by remember { mutableStateOf("") }
     val drawerSnackbar = remember { SnackbarHostState() }
 
-    val grouped = remember(sessions, drawerSearch) {
-        ChatHistoryHelper.filterAndGroupSessions(sessions, drawerSearch)
+    var filter by androidx.compose.runtime.saveable.rememberSaveable { mutableStateOf("All") }
+    var filterMenu by remember { mutableStateOf(false) }
+    var overflow by remember { mutableStateOf(false) }
+    fun openSettings(section:String="") {
+        scope.launch { drawerState.close() }
+        navController.navigate("settings?section="+android.net.Uri.encode(section)) { launchSingleTop=true }
+    }
+    val query = drawerSearch
+    val category = filter
+    val grouped by androidx.compose.runtime.produceState(
+        com.forge.ai.domain.model.GroupedChatHistory(), sessions, query, category
+    ) {
+        val snapshot = sessions
+        if (query.isNotBlank()) kotlinx.coroutines.delay(150)
+        value = kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.Default) {
+            ChatHistoryHelper.filterAndGroupSessions(snapshot.filter {
+                when(category) {
+                    "Pinned" -> it.isPinned
+                    "Agent" -> it.mode==ForgeMode.AGENT
+                    "Assistant" -> it.mode==ForgeMode.ASSISTANT
+                    else -> true
+                }
+            }, query)
+        }
     }
 
     ModalNavigationDrawer(
         drawerState = drawerState,
+        scrimColor=Color.Black.copy(alpha=.58f),
         drawerContent = {
-            ModalDrawerSheet(drawerContainerColor = ForgeSurface) {
+            ModalDrawerSheet(modifier=Modifier.fillMaxWidth(.82f),drawerContainerColor=ForgeSurface,
+                drawerShape=RoundedCornerShape(topEnd=24.dp,bottomEnd=24.dp)) {
                 Column(
                     modifier = Modifier
                         .fillMaxSize()
-                        .navigationBarsPadding()
-                        .padding(horizontal = 18.dp, vertical = 14.dp)
+                        .forgeBackdrop()
+                        .navigationBarsPadding().imePadding()
+                        .padding(horizontal=14.dp,vertical=8.dp)
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Text(
-                            "Forge AI",
-                            style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                            color = ForgeTextPrimary
-                        )
-                        IconButton(
-                            onClick = {
-                                vm.startNewChat()
-                                scope.launch { drawerState.close() }
-                            },
-                            modifier = Modifier.size(44.dp)
-                        ) {
-                            Icon(Icons.Default.Add, contentDescription = "New chat", tint = ElectricAmber)
+                    Row(Modifier.fillMaxWidth().padding(bottom=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                        ForgeStar(Modifier.size(28.dp))
+                        Text("Forge AI", Modifier.weight(1f).padding(start = 6.dp), style = MaterialTheme.typography.titleLarge)
+                        ForgeRoundAction(Icons.Outlined.EditNote,"New chat") {
+                            vm.startNewChat()
+                            navController.popBackStack("chat",false)
+                            scope.launch { drawerState.close() }
                         }
                     }
-
-                    Surface(
-                        shape = RoundedCornerShape(12.dp),
-                        color = ForgeBackground,
-                        border = BorderStroke(0.5.dp, ForgeHairline),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(top = 6.dp, bottom = 10.dp)
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 9.dp),
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Icon(
-                                Icons.Default.Search,
-                                contentDescription = null,
-                                tint = ForgeTextMuted,
-                                modifier = Modifier.size(16.dp)
-                            )
-                            Spacer(Modifier.width(8.dp))
-                            Box(modifier = Modifier.weight(1f)) {
-                                if (drawerSearch.isEmpty()) {
-                                    Text(
-                                        "Search chats...",
-                                        style = MaterialTheme.typography.bodyMedium,
-                                        color = ForgeTextMuted
-                                    )
+                    Box(Modifier.fillMaxWidth().forgeGlass(RoundedCornerShape(16.dp))) {
+                        Row(Modifier.heightIn(min=48.dp).padding(horizontal=12.dp),verticalAlignment=Alignment.CenterVertically) {
+                            Icon(Icons.Outlined.Search,null,Modifier.size(18.dp),tint=ForgeTextMuted)
+                            BasicTextField(drawerSearch,{drawerSearch=it},singleLine=true,
+                                modifier=Modifier.weight(1f).focusRequester(searchFocus).onFocusChanged { searching = it.isFocused }.padding(start=6.dp),
+                                textStyle=MaterialTheme.typography.bodyMedium.copy(color=ForgeTextPrimary),
+                                cursorBrush=SolidColor(ForgeBlue),decorationBox={ field ->
+                                    Box(Modifier.fillMaxWidth().padding(vertical=10.dp)) {
+                                        if(drawerSearch.isBlank()) Text("Search",color=ForgeTextMuted,style=MaterialTheme.typography.bodyMedium)
+                                        field()
+                                    }
+                                })
+                            if (searching || drawerSearch.isNotEmpty()) {
+                                IconButton({
+                                    drawerSearch = ""
+                                    focusManager.clearFocus()
+                                }) { Icon(Icons.Outlined.Close, "Close search", Modifier.size(20.dp)) }
+                            }
+                        }
+                    }
+                    if (!searching) Box(Modifier.padding(top = 10.dp).forgeGlass(RoundedCornerShape(18.dp))) {
+                        Column {
+                            listOf("Forge Dev Team" to Icons.Outlined.Groups,"Workspace" to Icons.Outlined.FolderOpen,
+                                "Accounts" to Icons.Outlined.AccountCircle).forEachIndexed { i,(label,icon) ->
+                                if(i>0) HorizontalDivider(Modifier.padding(start=50.dp),.5.dp,ForgeHairline)
+                                Row(Modifier.fillMaxWidth().forgePress {
+                                    when(i) {
+                                        0 -> { scope.launch { drawerState.close() }; navController.navigate("forge_team") {launchSingleTop=true} }
+                                        1 -> openSettings("Workspace & Files")
+                                        else -> openAccounts()
+                                    }
+                                }.heightIn(min=48.dp).padding(horizontal=14.dp),verticalAlignment=Alignment.CenterVertically) {
+                                    Icon(icon,null,Modifier.size(20.dp))
+                                    Column(Modifier.weight(1f).padding(horizontal = 12.dp)) {
+                                        Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        if (label == "Accounts") Text(settings.profileName,
+                                            style = MaterialTheme.typography.labelSmall, color = ForgeTextMuted,
+                                            maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    }
+                                    Icon(Icons.Outlined.ChevronRight,null,Modifier.size(18.dp),tint=ForgeTextMuted)
                                 }
-                                BasicTextField(
-                                    value = drawerSearch,
-                                    onValueChange = { drawerSearch = it },
-                                    singleLine = true,
-                                    textStyle = MaterialTheme.typography.bodyMedium.copy(color = ForgeTextPrimary),
-                                    cursorBrush = SolidColor(ElectricAmber),
-                                    modifier = Modifier.fillMaxWidth()
-                                )
+                            }
+                        }
+                    }
+                    Box {
+                        Row(Modifier.heightIn(min=48.dp).forgePress { filterMenu=true }.padding(horizontal=8.dp),
+                            verticalAlignment=Alignment.CenterVertically) {
+                            Text(if(filter=="All") "All chats" else filter,style=MaterialTheme.typography.titleMedium)
+                            Icon(Icons.Outlined.ExpandMore,"Conversation filters")
+                        }
+                        DropdownMenu(filterMenu,{filterMenu=false}) {
+                            listOf("All","Pinned","Assistant","Agent").forEach { name ->
+                                DropdownMenuItem({Text(if(name=="All") "All chats" else name)},
+                                    {filter=name;filterMenu=false},trailingIcon={if(filter==name) Icon(Icons.Outlined.Check,null)})
                             }
                         }
                     }
@@ -237,7 +364,7 @@ fun ForgeRootApp(vm: ForgeViewModel = viewModel()) {
                     LazyColumn(modifier = Modifier.weight(1f)) {
                         if (grouped.isEmpty) {
                             item {
-                                DrawerSectionTitle("RECENT CHATS")
+
                                 Row(
                                     modifier = Modifier.padding(vertical = 16.dp),
                                     verticalAlignment = Alignment.CenterVertically
@@ -250,7 +377,7 @@ fun ForgeRootApp(vm: ForgeViewModel = viewModel()) {
                                     )
                                     Spacer(Modifier.width(10.dp))
                                     Text(
-                                        if (drawerSearch.isBlank()) "No saved chats yet" else "No matching chats",
+                                        if (drawerSearch.isBlank() && filter=="All") "No saved chats yet" else "No matching chats",
                                         style = MaterialTheme.typography.bodyMedium,
                                         color = ForgeTextMuted
                                     )
@@ -273,6 +400,7 @@ fun ForgeRootApp(vm: ForgeViewModel = viewModel()) {
                                             selected = session.id == uiState.currentSession.id,
                                             onClick = {
                                                 vm.loadSession(session)
+                                                navController.popBackStack("chat",false)
                                                 scope.launch { drawerState.close() }
                                             },
                                             onTogglePin = { vm.togglePinSession(session.id) },
@@ -301,25 +429,30 @@ fun ForgeRootApp(vm: ForgeViewModel = viewModel()) {
 
                     SnackbarHost(hostState = drawerSnackbar)
 
-                    HorizontalDivider(thickness = 0.5.dp, color = ForgeHairline)
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clickable {
-                                scope.launch { drawerState.close() }
-                                navController.navigate("settings")
+                    if (!searching) Row(Modifier.fillMaxWidth().padding(top=8.dp),verticalAlignment=Alignment.CenterVertically) {
+                        val syncState by application.cloudSync.state.collectAsStateWithLifecycle()
+                        Row(Modifier.weight(1f).heightIn(min = 48.dp).forgePress { openAccounts("cloud") },
+                            verticalAlignment = Alignment.CenterVertically) {
+                            Box(Modifier.size(36.dp).background(ForgeBlue.copy(alpha = .35f), CircleShape),
+                                contentAlignment = Alignment.Center) {
+                                Text(settings.profileName.trim().take(1).uppercase().ifEmpty { "F" })
                             }
-                            .padding(vertical = 14.dp),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        Icon(
-                            Icons.Default.Settings,
-                            contentDescription = null,
-                            tint = ForgeTextSecondary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                        Spacer(Modifier.width(12.dp))
-                        Text("Settings", style = MaterialTheme.typography.bodyLarge, color = ForgeTextPrimary)
+                            Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                                Text(settings.profileName, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                Text(if (syncState.enabled) "Cloud sync on" else "Accounts",
+                                    style = MaterialTheme.typography.labelSmall, color = ForgeTextMuted)
+                            }
+                        }
+                        Box {
+                            ForgeRoundAction(Icons.Outlined.MoreVert,"Sidebar options") {overflow=true}
+                            DropdownMenu(overflow,{ overflow=false }) {
+                                DropdownMenuItem({Text("Current chat")},{overflow=false;navController.popBackStack("chat",false);scope.launch {drawerState.close()} })
+                                listOf("Appearance","Memory & History","MCP & Connections").forEach { name ->
+                                    DropdownMenuItem({ Text(name) },{ overflow=false; openSettings(name) })
+                                }
+                            }
+                        }
+                        ForgeRoundAction(Icons.Outlined.Settings,"Settings") { openSettings() }
                     }
                 }
             }
@@ -349,35 +482,70 @@ fun ForgeRootApp(vm: ForgeViewModel = viewModel()) {
                 ChatScreen(
                     uiState = uiState,
                     settings = settings,
+                    kadoConnected = kadoStatus == "Connected",
+                    onSetMode = { vm.setMode(it) },
                     isOnline = isOnline,
                     activeWebView = activeWebView,
                     pendingConfirmation = pendingConfirmation,
                     onResolveConfirmation = { vm.resolveBrowserConfirmation(it) },
                     pendingMcpApproval = pendingMcpApproval,
-                    onResolveMcpApproval = { vm.resolveMcpApproval(it) },
+                    onResolveMcpApproval = { requestId, approved -> vm.resolveMcpApproval(requestId, approved) },
+                    onChooseCortex = vm::chooseCortex,
+                    onCycleTools=vm::cycleToolsAccess,
+                    onRenameChat = { renameTarget=uiState.currentSession; renameBuffer=uiState.currentSession.title },
+                    onPinChat = { vm.togglePinSession(uiState.currentSession.id) },
                     onToggleWebAccess = { vm.toggleWebAccess() },
                     onRememberMessage = { vm.addMemory(it) },
                     onOpenDrawer = { scope.launch { drawerState.open() } },
-                    onOpenSettings = { navController.navigate("settings") },
-                    onConfigureApiKey = { navController.navigate("advanced_settings") },
+                    onSearchChats = {
+                        scope.launch {
+                            drawerState.open()
+                            searchFocus.requestFocus()
+                        }
+                    },
+                    onOpenSettings = { openSettings() },
+                    onConfigureApiKey = { openAccounts("kado") },
                     onNewChat = { vm.startNewChat() },
-                    onAttachFile = { name, content -> vm.attachFileToWorkspace(name, content) },
-                    onSendMessage = { text, images -> vm.sendMessage(text, images) },
+                    onSendMessage = { text, images, files -> vm.sendMessage(text, images, files) },
                     onToggleLiveVoiceMode = { vm.setLiveVoiceMode(it) },
                     onRegenerate = { vm.regenerateLastResponse() },
-                    onStopGeneration = { vm.stopGeneration() }
+                    onStopGeneration = { vm.stopGeneration() },
+                    onPauseDevelopment = { vm.pauseDevelopment() },
+                    onResumeDevelopment = { vm.resumeDevelopment() }
                 )
             }
-            composable("settings") {
+            composable("settings?section={section}",arguments=listOf(androidx.navigation.navArgument("section") {
+                type=androidx.navigation.NavType.StringType
+                defaultValue=""
+            })) { entry ->
+                val files by vm.workspaceFiles.collectAsStateWithLifecycle()
                 SettingsScreen(
+                    initialPage=entry.arguments?.getString("section").orEmpty().ifBlank { null },
+                    files=files,
+                    canResume=uiState.developmentPaused && !uiState.isGenerating,
+                    onTools=vm::cycleToolsAccess,
+                    onSpeed=vm::setReasoningSpeed,
+                    onCortex=vm::chooseCortex,
+                    webEnabled=uiState.webAccessEnabled,
+                    onWeb=vm::toggleWebAccess,
+                    onTeam={ navController.navigate("forge_team") },
+                    onHistory={ navController.popBackStack("chat",false); scope.launch { drawerState.open() } },
+                    session=uiState.currentSession,
+                    onResume={ navController.popBackStack("chat",false); vm.resumeDevelopment() },
+                    agentSkills = agentSkills,
+                    onToggleSkill = vm::toggleAgentSkill,
                     settings = settings,
                     memoryCount = memories.size,
                     activeMcpCount = mcpServers.count { it.enabled },
                     onBack = { navController.popBackStack() },
+                    onOpenAccounts = { openAccounts() },
                     onOpenMemory = { navController.navigate("memory") },
                     onOpenMcpServers = { navController.navigate("mcp_servers") },
                     onOpenHiddenAdvanced = { navController.navigate("advanced_settings") },
-                    onToggleVoiceMode = { vm.setLiveVoiceMode(it) },
+                    onToggleVoiceMode = vm::setLiveVoiceMode,
+                    cortexSummary = uiState.cortexSummary,
+                    onClearExperience = if (!uiState.isGenerating && uiState.currentSession.experiences.isNotEmpty()) vm::clearExperience else null,
+
                     onTogglePlanFirstMode = { vm.setPlanFirstMode(it) },
                     onUpdatePreferences = { lang, mem, notif ->
                         vm.updateProfileAndPreferences(null, lang, mem, notif)
@@ -404,6 +572,15 @@ fun ForgeRootApp(vm: ForgeViewModel = viewModel()) {
                     onToggleServer = { id, enabled -> vm.toggleMcpServer(id, enabled) },
                     onToggleApproval = { id -> vm.toggleMcpApproval(id) },
                     onUpdateToken = { id, token -> vm.updateMcpToken(id, token) },
+                    onOAuth = { server,client ->
+                        scope.launch {
+                            try {
+                                val login=application.mcpClient.beginOAuth(server,client)
+                                application.startActivity(Intent(Intent.ACTION_VIEW,android.net.Uri.parse(login)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                            } catch (cancel:kotlinx.coroutines.CancellationException) { throw cancel }
+                            catch (_:Exception) { android.widget.Toast.makeText(application,"Same-origin OAuth with PKCE unavailable",android.widget.Toast.LENGTH_LONG).show() }
+                        }
+                    },
                     onRefreshTools = { id -> vm.refreshMcpServerTools(id) },
                     onAddCustomServer = { name, url, token -> vm.addCustomMcpServer(name, url, token) },
                     onDeleteCustomServer = { id -> vm.deleteCustomMcpServer(id) }
@@ -412,32 +589,10 @@ fun ForgeRootApp(vm: ForgeViewModel = viewModel()) {
             composable("advanced_settings") {
                 AdvancedSettingsScreen(
                     settings = settings,
-                    availableModels = availableModels,
-                    primaryTestResult = uiState.primaryTestResult,
-                    isTestingPrimary = uiState.isTestingPrimary,
-                    backupTestResult = uiState.backupTestResult,
-                    isTestingBackup = uiState.isTestingBackup,
-                    shellBridgeTestResult = uiState.shellBridgeTestResult,
-                    isTestingShellBridge = uiState.isTestingShellBridge,
                     onBack = { navController.popBackStack() },
-                    onRefreshModels = { vm.refreshLiveModels() },
-                    onSave = { key, url, autoFailover, fKey, fUrl, fModel, backendUrl, forgeIdeUrl, cdpUrl, mapsKey, shEnabled, shUrl, shToken, model, prompt, temp, steps ->
-                        vm.saveSettings(
-                            key, url, autoFailover, fKey, fUrl, fModel,
-                            backendUrl, forgeIdeUrl, cdpUrl, mapsKey,
-                            shEnabled, shUrl, shToken, model, prompt, temp, steps
-                        )
+                    onSave = { cdpUrl, mapsKey, prompt, temp, steps, cseKey, cseCx, onResult ->
+                        vm.saveSettings(cdpUrl, mapsKey, prompt, temp, steps, cseKey, cseCx, onResult)
                     },
-                    onTestPrimaryConnection = { key, url, model ->
-                        vm.testPrimaryConnection(key, url, model)
-                    },
-                    onTestBackupConnection = { key, url, model ->
-                        vm.testBackupConnection(key, url, model)
-                    },
-                    onTestShellBridge = { url, token ->
-                        vm.testShellBridge(url, token)
-                    },
-                    onClearStatus = { vm.clearConnectionStatus() },
                     agentSkills = agentSkills,
                     onToggleAgentSkill = { vm.toggleAgentSkill(it) },
                     mcpServers = mcpServers,
@@ -447,10 +602,39 @@ fun ForgeRootApp(vm: ForgeViewModel = viewModel()) {
                     onSaveGoogleCse = { key, cx -> vm.saveGoogleCseSettings(key, cx) }
                 )
             }
+            composable("forge_team") {
+                ForgeTeamScreen(
+                    executionAvailable = application.forgeTeamOrchestrator.executionAvailable,
+                    activeTask = activeTeamTask,
+                    allTasks = teamTasks,
+                    pendingApproval = pendingTeamApproval,
+                    onBack = { navController.popBackStack() },
+                    onStartTask = { req, overrides, parent -> vm.startTeamTask(req, parent, overrides) },
+                    onResumeTask = { id -> vm.resumeTeamTask(id) },
+                    onCancelTask = { vm.cancelTeamTask() },
+                    onRollbackTask = { id -> vm.rollbackTeamTask(id) },
+                    onSelectTask = { vm.selectTeamTask(it) },
+                    onResolveApproval = { vm.resolveTeamApproval(it) }
+                )
+            }
         }
     }
 
-    renameTarget?.let { target ->
+    accountCard?.let { card ->
+        AccountsSheet(application.cloudAccount, application.cloudSync, settings.profileName, isOnline,
+            kadoStatus, kadoClientId, uiState.kadoTestStatus, card.ifEmpty { null }, application.applicationScope,
+            onConnectKado = {
+                val uri = application.kadoAuth.beginLogin()
+                application.startActivity(Intent(Intent.ACTION_VIEW, uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+            },
+            onSaveKadoClientId = vm::saveKadoClientId,
+            onDisconnectKado = vm::disconnectKado,
+            onDismiss = { accountCard = null })
+    }
+
+    val cloudIdentity by application.cloudAccount.identity.collectAsStateWithLifecycle()
+    val selectedOwner = cloudIdentity?.id
+    renameTarget?.takeIf { it.cloudOwner == null || it.cloudOwner == selectedOwner }?.let { target ->
         AlertDialog(
             onDismissRequest = { renameTarget = null },
             containerColor = ForgeSurface,
@@ -466,7 +650,7 @@ fun ForgeRootApp(vm: ForgeViewModel = viewModel()) {
                         value = renameBuffer,
                         onValueChange = { renameBuffer = it },
                         textStyle = MaterialTheme.typography.bodyMedium.copy(color = ForgeTextPrimary),
-                        cursorBrush = SolidColor(ElectricAmber),
+                        cursorBrush = SolidColor(ForgeBlue),
                         singleLine = true,
                         modifier = Modifier
                             .fillMaxWidth()
@@ -481,7 +665,7 @@ fun ForgeRootApp(vm: ForgeViewModel = viewModel()) {
                     }
                     renameTarget = null
                 }) {
-                    Text("Save", color = ElectricAmber)
+                    Text("Save", color = ForgeBlue)
                 }
             },
             dismissButton = {
@@ -519,7 +703,7 @@ private fun DrawerSessionRow(
             .fillMaxWidth()
             .padding(vertical = 2.dp)
             .clip(RoundedCornerShape(12.dp))
-            .background(if (selected) Color(0xFF171A21) else Color.Transparent)
+            .then(if (selected) Modifier.forgeGlass(RoundedCornerShape(12.dp)).background(ForgeBlue.copy(alpha = .18f)) else Modifier)
             .clickable(onClick = onClick)
             .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -533,7 +717,7 @@ private fun DrawerSessionRow(
                 Icon(
                     imageVector = Icons.Default.PushPin,
                     contentDescription = "Pinned",
-                    tint = ElectricAmber,
+                    tint = ForgeBlue,
                     modifier = Modifier.size(13.dp)
                 )
                 Spacer(Modifier.width(7.dp))
@@ -542,14 +726,14 @@ private fun DrawerSessionRow(
                     modifier = Modifier
                         .size(5.dp)
                         .clip(CircleShape)
-                        .background(ElectricAmber)
+                        .background(ForgeBlue)
                 )
                 Spacer(Modifier.width(9.dp))
             }
             Text(
                 text = session.title,
                 style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Medium),
-                color = Color(0xFFE5E7EB),
+                color = ForgeTextPrimary,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )

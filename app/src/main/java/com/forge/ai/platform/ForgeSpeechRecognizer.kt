@@ -82,11 +82,10 @@ class ForgeSpeechRecognizer(
     }
 
     fun stopListening() {
-        runCatching {
-            recognizer?.stopListening()
-            recognizer?.destroy()
-        }
+        val active = recognizer
         recognizer = null
+        runCatching { active?.cancel() }
+        runCatching { active?.destroy() }
         onListeningChanged(false)
     }
 }

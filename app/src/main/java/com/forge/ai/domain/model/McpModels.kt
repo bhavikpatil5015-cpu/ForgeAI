@@ -19,7 +19,11 @@ data class McpServerConfig(
     val enabled: Boolean = false,
     val approvalMode: McpApprovalMode = McpApprovalMode.ASK_BEFORE_RUNNING,
     val requiresAuth: Boolean = false,
-    val isBuiltIn: Boolean = false
+    val isBuiltIn: Boolean = false,
+    val oauthExpiresMs:Long=0,
+    val encryptedRefresh:String="",
+    val publicClient:String="",
+    val tokenEndpoint:String=""
 )
 
 @Serializable
@@ -28,7 +32,9 @@ data class McpToolSchema(
     val serverName: String,
     val name: String,
     val description: String,
-    val inputSchemaJson: JsonObject
+    val inputSchemaJson: JsonObject,
+    val method: String = "tools/call",
+    val target: String = ""
 )
 
 data class McpServerRuntimeStatus(
@@ -44,5 +50,7 @@ data class McpServerRuntimeStatus(
 data class McpPendingApproval(
     val serverName: String,
     val toolName: String,
-    val argumentsJson: String
+    val argumentsJson: String,
+    val requestId: String = java.util.UUID.randomUUID().toString(),
+    val agentSessionId: String = ""
 )

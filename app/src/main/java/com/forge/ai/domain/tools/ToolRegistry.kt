@@ -3,7 +3,7 @@ package com.forge.ai.domain.tools
 import com.forge.ai.browser.BrowserToolRegistry
 import com.forge.ai.data.local.WorkspaceRepository
 import com.forge.ai.domain.agent.SkillManager
-import com.forge.ai.domain.model.NimToolDefinition
+import com.forge.ai.domain.model.InferenceToolDefinition
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 
@@ -11,8 +11,11 @@ class ToolRegistry(
     workspaceRepository: WorkspaceRepository,
     skillManager: SkillManager? = null,
     browserToolRegistry: BrowserToolRegistry? = null,
-    webTools: WebTools = WebTools()
+    webTools: WebTools = WebTools(),
+    toolsEnabled: () -> Boolean = { true }
 ) {
+
+    private val permissionManager = CentralToolPermissionManager(toolsEnabled)
 
     private val json = Json { ignoreUnknownKeys = true }
 
@@ -30,9 +33,9 @@ class ToolRegistry(
         if (browserToolRegistry != null) {
             addAll(browserToolRegistry.tools())
         }
-    }.associateBy { it.name }
+    }.map(permissionManager::enforce).associateBy { it.name }
 
-    fun definitions(): List<NimToolDefinition> = tools.values.map { it.toNimDefinition() }
+    fun definitions(): List<InferenceToolDefinition> = tools.values.map { it.toInferenceDefinition() }
 
     suspend fun execute(toolName: String, argumentsJson: String): ToolResult {
         val tool = tools[toolName]

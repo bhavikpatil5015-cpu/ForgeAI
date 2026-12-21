@@ -6,6 +6,9 @@ import com.forge.ai.domain.model.ChatSession
 import com.forge.ai.domain.model.MemoryItem
 import com.forge.ai.domain.model.MemoryPromptFormatter
 import com.forge.ai.domain.model.MessageRole
+import com.forge.ai.domain.model.ToolExecutionLog
+import com.forge.ai.domain.model.ToolStatus
+import com.forge.ai.domain.model.recoverInterrupted
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -13,6 +16,19 @@ import org.junit.Test
 import java.util.concurrent.TimeUnit
 
 class MemoryAndHistoryTest {
+    @Test
+    fun `restore keeps partial content and does not claim interrupted tool success`() {
+        val saved = ChatSession(developmentState = "running", messages = listOf(
+            ChatMessage(role = MessageRole.ASSISTANT, content = "Partial answer", isStreaming = true,
+                toolLogs = listOf(ToolExecutionLog(toolName = "write_file", argumentsJson = "{}")))
+        ))
+        val restored = saved.recoverInterrupted()
+        val reply = restored.messages.single()
+        assertEquals("paused", restored.developmentState)
+        assertFalse(reply.isStreaming)
+        assertTrue(reply.content.startsWith("Partial answer"))
+        assertEquals(ToolStatus.CANCELLED, reply.toolLogs.single().status)
+    }
 
     @Test
     fun `MemoryPromptFormatter respects enabled flag, empty list, item cap, and char cap`() {

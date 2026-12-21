@@ -9,6 +9,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.sync.withLock
 import kotlinx.serialization.encodeToString
 import kotlinx.serialization.json.Json
 import java.io.File
@@ -17,6 +18,7 @@ class McpServersRepository(
     context: Context,
     private val secureKeyStore: SecureKeyStore = SecureKeyStore()
 ) {
+    private val lock=kotlinx.coroutines.sync.Mutex()
     private val file = File(context.filesDir, "forge_mcp_servers.json")
     private val json = Json {
         ignoreUnknownKeys = true
@@ -42,11 +44,12 @@ class McpServersRepository(
     }
 
     fun getDecryptedToken(config: McpServerConfig): String {
+        if (config.oauthExpiresMs>0 && config.oauthExpiresMs<=System.currentTimeMillis()) return ""
         if (config.encryptedToken.isBlank()) return ""
         return secureKeyStore.decrypt(config.encryptedToken)
     }
 
-    suspend fun toggleServer(id: String, enabled: Boolean) {
+    suspend fun toggleServer(id: String, enabled: Boolean) = lock.withLock {
         val updated = _servers.value.map {
             if (it.id == id) it.copy(enabled = enabled) else it
         }
@@ -54,7 +57,7 @@ class McpServersRepository(
         persist(updated)
     }
 
-    suspend fun toggleApprovalMode(id: String) {
+    suspend fun toggleApprovalMode(id: String) = lock.withLock {
         val updated = _servers.value.map {
             if (it.id == id) {
                 val next = if (it.approvalMode == McpApprovalMode.AUTO) {
@@ -69,21 +72,34 @@ class McpServersRepository(
         persist(updated)
     }
 
-    suspend fun updateToken(id: String, rawToken: String) {
+    suspend fun updateToken(id: String, rawToken: String) = lock.withLock {
         val encrypted = if (rawToken.isBlank()) "" else secureKeyStore.encrypt(rawToken.trim())
         val updated = _servers.value.map {
-            if (it.id == id) it.copy(encryptedToken = encrypted) else it
+            if (it.id == id) it.copy(encryptedToken = encrypted,oauthExpiresMs=0,encryptedRefresh="",publicClient="",tokenEndpoint="") else it
         }
         _servers.value = updated
         persist(updated)
     }
 
-    suspend fun addCustomServer(name: String, url: String, rawToken: String): Result<McpServerConfig> {
+    internal fun refreshSecret(server:McpServerConfig)=secureKeyStore.decrypt(server.encryptedRefresh)
+
+    internal suspend fun saveOAuth(server:McpServerConfig,client:String,endpoint:String,
+                                   token:String,refresh:String,expires:Long):McpServerConfig = lock.withLock {
+        require(server in servers.value && server.enabled && token.isNotBlank())
+        val next=server.copy(encryptedToken=secureKeyStore.encrypt(token),encryptedRefresh=secureKeyStore.encrypt(refresh),
+            publicClient=client,tokenEndpoint=endpoint,oauthExpiresMs=expires,requiresAuth=true)
+        val updated=servers.value.map { if(it==server) next else it }
+        persist(updated).getOrThrow()
+        _servers.value=updated
+        return@withLock next
+    }
+
+    suspend fun addCustomServer(name: String, url: String, rawToken: String): Result<McpServerConfig> = lock.withLock {
         val cleanName = name.trim()
         val cleanUrl = url.trim().trimEnd('/')
-        if (cleanName.isEmpty()) return Result.failure(IllegalArgumentException("Server name is required"))
+        if (cleanName.isEmpty()) return@withLock Result.failure(IllegalArgumentException("Server name is required"))
         if (!WebBrowserHelper.isSafePublicHttpsUrl(cleanUrl)) {
-            return Result.failure(IllegalArgumentException("URL must be a public https:// endpoint"))
+            return@withLock Result.failure(IllegalArgumentException("URL must be a public https:// endpoint"))
         }
         val encrypted = if (rawToken.isBlank()) "" else secureKeyStore.encrypt(rawToken.trim())
         val hasAuth = rawToken.isNotBlank()
@@ -99,10 +115,10 @@ class McpServersRepository(
         val updated = _servers.value + server
         _servers.value = updated
         persist(updated)
-        return Result.success(server)
+        return@withLock Result.success(server)
     }
 
-    suspend fun deleteCustomServer(id: String) {
+    suspend fun deleteCustomServer(id: String) = lock.withLock {
         val updated = _servers.value.filterNot { it.id == id && !it.isBuiltIn }
         _servers.value = updated
         persist(updated)
@@ -112,7 +128,9 @@ class McpServersRepository(
         runCatching {
             val tmp = File(file.parentFile, "${file.name}.tmp")
             tmp.writeText(json.encodeToString(list))
-            tmp.renameTo(file)
+            java.nio.file.Files.move(tmp.toPath(),file.toPath(),java.nio.file.StandardCopyOption.ATOMIC_MOVE,
+                java.nio.file.StandardCopyOption.REPLACE_EXISTING)
+            Unit
         }
     }
 

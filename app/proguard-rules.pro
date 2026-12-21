@@ -39,3 +39,8 @@
 # Enriched Markdown Native / JNI
 -keep class com.swmansion.enriched.markdown.** { *; }
 -dontwarn com.swmansion.enriched.markdown.**
+
+# Installer JNI entry points
+
+# Bundled terminal bridge methods are called from xterm JavaScript.
+-keepclassmembers class * { @android.webkit.JavascriptInterface <methods>; }
